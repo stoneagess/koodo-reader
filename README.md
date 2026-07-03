@@ -148,6 +148,12 @@ Make sure that you have installed yarn and git
    yarn start
    ```
 
+## Packaging (Windows Portable EXE)
+
+For a repeatable Windows packaging process (cleanup, build, portable exe, and troubleshooting), see:
+
+- [docs/windows-portable-build.md](./docs/windows-portable-build.md)
+
 ## Translation
 
 ### Edit current language
