@@ -17,6 +17,7 @@ import { getCloudConfig } from "./common";
 import CoverUtil from "./coverUtil";
 import { LocalFileManager } from "./localFile";
 declare var window: any;
+const openingBookKeys: { [key: string]: boolean } = {};
 
 class BookUtil {
   static async addBook(key: string, format: string, buffer: ArrayBuffer) {
@@ -179,6 +180,11 @@ class BookUtil {
     });
   }
   static async redirectBook(book: BookModel) {
+    if (openingBookKeys[book.key]) {
+      return;
+    }
+    openingBookKeys[book.key] = true;
+    try {
     if (
       !(await this.isBookExist(
         book.key,
@@ -259,7 +265,8 @@ class BookUtil {
         });
       } else {
         const { ipcRenderer } = window.require("electron");
-        ipcRenderer.invoke("open-book", {
+        await ipcRenderer.invoke("open-book", {
+          bookKey: book.key,
           url: `${window.location.href.split("#")[0]}#/${ref}/${
             book.key
           }?title=${book.name}&file=${book.key}`,
@@ -273,8 +280,14 @@ class BookUtil {
       window.open(
         `${window.location.href.split("#")[0]}#/${ref}/${book.key}?title=${
           book.name
-        }&file=${book.key}`
+        }&file=${book.key}`,
+        `koodo-reader-${book.key}`
       );
+    }
+    } finally {
+      setTimeout(() => {
+        delete openingBookKeys[book.key];
+      }, 1500);
     }
   }
   static getBookUrl(book: BookModel) {

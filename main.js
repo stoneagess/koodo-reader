@@ -24,6 +24,7 @@ const packageJson = require("./package.json");
 let mainWin;
 let readerWindow;
 let readerWindowList = [];
+let readerWindowMap = new Map();
 let dictWindow;
 let transWindow;
 let linkWindow;
@@ -320,7 +321,19 @@ const createMainWin = () => {
     });
   });
   ipcMain.handle("open-book", (event, config) => {
-    let { url, isMergeWord, isAutoFullscreen, isPreventSleep } = config;
+    let { url, bookKey, isMergeWord, isAutoFullscreen, isPreventSleep } =
+      config;
+    if (bookKey) {
+      const existingReaderWindow = readerWindowMap.get(bookKey);
+      if (existingReaderWindow && !existingReaderWindow.isDestroyed()) {
+        if (existingReaderWindow.isMinimized()) {
+          existingReaderWindow.restore();
+        }
+        existingReaderWindow.focus();
+        return "success";
+      }
+      readerWindowMap.delete(bookKey);
+    }
     options.webPreferences.nodeIntegrationInSubFrames = true;
     if (isMergeWord) {
       delete options.backgroundColor;
@@ -373,12 +386,16 @@ const createMainWin = () => {
       require("@electron/remote/main").enable(readerWindow.webContents);
       // readerWindow.webContents.openDevTools();
     }
-    if (store.get("isAlwaysOnTop") === "yes") {
-      readerWindow.setAlwaysOnTop(true);
+    const currentReaderWindow = readerWindow;
+    if (bookKey) {
+      readerWindowMap.set(bookKey, currentReaderWindow);
     }
-    readerWindow.on("close", (event) => {
-      if (readerWindow && !readerWindow.isDestroyed()) {
-        let bounds = readerWindow.getBounds();
+    if (store.get("isAlwaysOnTop") === "yes") {
+      currentReaderWindow.setAlwaysOnTop(true);
+    }
+    currentReaderWindow.on("close", (event) => {
+      if (currentReaderWindow && !currentReaderWindow.isDestroyed()) {
+        let bounds = currentReaderWindow.getBounds();
         const currentDisplay = screen.getDisplayMatching(bounds);
         const primaryDisplay = screen.getPrimaryDisplay();
         if (bounds.width > 0 && bounds.height > 0) {
@@ -386,12 +403,12 @@ const createMainWin = () => {
             windowWidth: bounds.width,
             windowHeight: bounds.height,
             windowX:
-              readerWindow.isMaximized() &&
+              currentReaderWindow.isMaximized() &&
                 currentDisplay.id === primaryDisplay.id
                 ? 0
                 : bounds.x,
             windowY:
-              readerWindow.isMaximized() &&
+              currentReaderWindow.isMaximized() &&
                 currentDisplay.id === primaryDisplay.id
                 ? 0
                 : bounds.y < 0
@@ -402,15 +419,26 @@ const createMainWin = () => {
           });
         }
       }
-      if (isPreventSleep && !readerWindow.isDestroyed()) {
+      if (isPreventSleep && !currentReaderWindow.isDestroyed()) {
         id && powerSaveBlocker.stop(id);
       }
       if (mainWin && !mainWin.isDestroyed()) {
         mainWin.webContents.send("reading-finished", {});
       }
     });
+    currentReaderWindow.on("closed", () => {
+      if (bookKey && readerWindowMap.get(bookKey) === currentReaderWindow) {
+        readerWindowMap.delete(bookKey);
+      }
+      readerWindowList = readerWindowList.filter(
+        (win) => win !== currentReaderWindow
+      );
+      if (readerWindow === currentReaderWindow) {
+        readerWindow = null;
+      }
+    });
 
-    event.returnValue = "success";
+    return "success";
   });
   ipcMain.handle("generate-tts", async (event, voiceConfig) => {
     let { text, speed, plugin, config } = voiceConfig;

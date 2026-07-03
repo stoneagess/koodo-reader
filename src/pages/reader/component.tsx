@@ -22,6 +22,9 @@ let isMouseMoving = false;
 class Reader extends React.Component<ReaderProps, ReaderState> {
   messageTimer!: NodeJS.Timeout;
   tickTimer!: NodeJS.Timeout;
+  beforeUnloadHandler: ((event: BeforeUnloadEvent) => void) | null = null;
+  mouseMoveHandler: (() => void) | null = null;
+  mouseMoveTimer: NodeJS.Timeout | null = null;
   constructor(props: ReaderProps) {
     super(props);
     this.state = {
@@ -68,17 +71,39 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
       }
     }, 5000);
 
-    window.addEventListener("beforeunload", function (event) {
+    this.beforeUnloadHandler = (event) => {
       if (!isElectron) {
         ConfigService.setReaderConfig("isFinishWebReading", "yes");
       }
-    });
-    window.addEventListener("mousemove", () => {
+    };
+    window.addEventListener("beforeunload", this.beforeUnloadHandler);
+    this.mouseMoveHandler = () => {
       isMouseMoving = true;
-      setTimeout(() => {
+      if (this.mouseMoveTimer) {
+        clearTimeout(this.mouseMoveTimer);
+      }
+      this.mouseMoveTimer = setTimeout(() => {
         isMouseMoving = false;
       }, 100);
-    });
+    };
+    window.addEventListener("mousemove", this.mouseMoveHandler);
+  }
+  componentWillUnmount() {
+    if (this.tickTimer) {
+      clearInterval(this.tickTimer);
+    }
+    if (this.mouseMoveTimer) {
+      clearTimeout(this.mouseMoveTimer);
+      this.mouseMoveTimer = null;
+    }
+    if (this.beforeUnloadHandler) {
+      window.removeEventListener("beforeunload", this.beforeUnloadHandler);
+      this.beforeUnloadHandler = null;
+    }
+    if (this.mouseMoveHandler) {
+      window.removeEventListener("mousemove", this.mouseMoveHandler);
+      this.mouseMoveHandler = null;
+    }
   }
   UNSAFE_componentWillMount() {
     let url = document.location.href;

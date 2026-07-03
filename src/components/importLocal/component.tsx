@@ -23,6 +23,8 @@ declare var window: any;
 let clickFilePath = "";
 
 class ImportLocal extends React.Component<ImportLocalProps, ImportLocalState> {
+  private focusHandler: (() => void) | null = null;
+  private resizeHandler: (() => void) | null = null;
   constructor(props: ImportLocalProps) {
     super(props);
     this.state = {
@@ -45,21 +47,29 @@ class ImportLocal extends React.Component<ImportLocalProps, ImportLocalState> {
       if (filePath && filePath !== ".") {
         this.handleFilePath(filePath);
       }
-      window.addEventListener(
-        "focus",
-        () => {
-          const _filePath = ipcRenderer.sendSync("get-file-data");
-          if (_filePath && _filePath !== ".") {
-            this.handleFilePath(_filePath);
-          }
-        },
-        false
-      );
+      this.focusHandler = () => {
+        const _filePath = ipcRenderer.sendSync("get-file-data");
+        if (_filePath && _filePath !== ".") {
+          this.handleFilePath(_filePath);
+        }
+      };
+      window.addEventListener("focus", this.focusHandler, false);
     }
-    window.addEventListener("resize", () => {
+    this.resizeHandler = () => {
       this.setState({ width: document.body.clientWidth });
-    });
+    };
+    window.addEventListener("resize", this.resizeHandler);
     this.props.handleImportBookFunc(this.getMd5WithBrowser);
+  }
+  componentWillUnmount() {
+    if (this.focusHandler) {
+      window.removeEventListener("focus", this.focusHandler, false);
+      this.focusHandler = null;
+    }
+    if (this.resizeHandler) {
+      window.removeEventListener("resize", this.resizeHandler);
+      this.resizeHandler = null;
+    }
   }
   handleFilePath = async (filePath: string) => {
     clickFilePath = filePath;
@@ -223,90 +233,88 @@ class ImportLocal extends React.Component<ImportLocalProps, ImportLocalState> {
       }
       if (!isRepeat) {
         let reader = new FileReader();
-        reader.readAsArrayBuffer(file);
-
-        reader.onload = async (e) => {
-          if (!e.target) {
+        reader.onload = async (event) => {
+          if (!event.target) {
             console.error("e.target error", bookName);
             toast.error(this.props.t("Import failed") + ": " + bookName, {
               duration: 4000,
             });
             return resolve();
           }
-          let reader = new FileReader();
-          reader.onload = async (event) => {
-            const file_content = (event.target as any).result;
-            try {
-              let rendition = BookHelper.getRendition(
-                file_content,
-                {
-                  format: extension.toUpperCase(),
-                  readerMode: "",
-                  charset: "",
-                  animation:
-                    ConfigService.getReaderConfig("isSliding") === "yes"
-                      ? "sliding"
-                      : "",
-                  convertChinese:
-                    ConfigService.getReaderConfig("convertChinese"),
-                  parserRegex: "",
-                  isDarkMode: "no",
-                  isMobile: "no",
-                  password: "",
-                  isScannedPDF: "no",
-                },
-                Kookit
-              );
-              result = await BookHelper.generateBook(
-                bookName,
-                extension,
-                md5,
-                file.size,
-                file.path || clickFilePath,
-                file_content,
-                rendition
-              );
-              if (
-                ConfigService.getReaderConfig("isUseOriginalName") === "yes"
-              ) {
-                result.name = bookName;
-              }
-              if (
-                ConfigService.getReaderConfig("isPrecacheBook") === "yes" &&
-                extension !== "pdf"
-              ) {
-                let cache = await rendition.preCache(file_content);
-                if (cache !== "err" || cache) {
-                  await BookUtil.addBook("cache-" + result.key, "zip", cache);
-                }
-              }
-            } catch (error) {
-              console.error(error, bookName);
-              toast.error(this.props.t("Import failed") + ": " + bookName, {
-                duration: 4000,
-              });
-              return resolve();
-            }
-
-            clickFilePath = "";
-
-            // get metadata failed
-            if (!result || !result.key) {
-              console.error("get metadata failed", bookName);
-              toast.error(this.props.t("Import failed") + ": " + bookName, {
-                duration: 4000,
-              });
-              return resolve();
-            }
-            await this.handleAddBook(
-              result as BookModel,
-              file_content as ArrayBuffer
+          const file_content = (event.target as any).result;
+          try {
+            let rendition = BookHelper.getRendition(
+              file_content,
+              {
+                format: extension.toUpperCase(),
+                readerMode: "",
+                charset: "",
+                animation:
+                  ConfigService.getReaderConfig("isSliding") === "yes"
+                    ? "sliding"
+                    : "",
+                convertChinese: ConfigService.getReaderConfig("convertChinese"),
+                parserRegex: "",
+                isDarkMode: "no",
+                isMobile: "no",
+                password: "",
+                isScannedPDF: "no",
+              },
+              Kookit
             );
-
+            result = await BookHelper.generateBook(
+              bookName,
+              extension,
+              md5,
+              file.size,
+              file.path || clickFilePath,
+              file_content,
+              rendition
+            );
+            if (ConfigService.getReaderConfig("isUseOriginalName") === "yes") {
+              result.name = bookName;
+            }
+            if (
+              ConfigService.getReaderConfig("isPrecacheBook") === "yes" &&
+              extension !== "pdf"
+            ) {
+              let cache = await rendition.preCache(file_content);
+              if (cache !== "err" || cache) {
+                await BookUtil.addBook("cache-" + result.key, "zip", cache);
+              }
+            }
+          } catch (error) {
+            console.error(error, bookName);
+            toast.error(this.props.t("Import failed") + ": " + bookName, {
+              duration: 4000,
+            });
             return resolve();
-          };
-          reader.readAsArrayBuffer(file);
+          }
+
+          clickFilePath = "";
+
+          // get metadata failed
+          if (!result || !result.key) {
+            console.error("get metadata failed", bookName);
+            toast.error(this.props.t("Import failed") + ": " + bookName, {
+              duration: 4000,
+            });
+            return resolve();
+          }
+          await this.handleAddBook(
+            result as BookModel,
+            file_content as ArrayBuffer
+          );
+
+          return resolve();
         };
+        reader.onerror = () => {
+          toast.error(this.props.t("Import failed") + ": " + bookName, {
+            duration: 4000,
+          });
+          return resolve();
+        };
+        reader.readAsArrayBuffer(file);
       }
     });
   };

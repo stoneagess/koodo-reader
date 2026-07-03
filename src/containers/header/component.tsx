@@ -51,6 +51,12 @@ declare var window: any;
 class Header extends React.Component<HeaderProps, HeaderState> {
   timer: any;
   private isSyncing: boolean = false;
+  private resizeHandler: (() => void) | null = null;
+  private visibilityChangeHandler: ((event: Event) => void) | null = null;
+  private readingFinishedHandler:
+    | ((event: any, config: any) => void)
+    | null = null;
+  private snapshotTimer: NodeJS.Timeout | null = null;
   constructor(props: HeaderProps) {
     super(props);
 
@@ -66,11 +72,13 @@ class Header extends React.Component<HeaderProps, HeaderState> {
   }
   async componentDidMount() {
     if (isElectron) {
-      try {
-        await generateSnapshot();
-      } catch (error) {
-        console.error("Failed to generate snapshot:", error);
-      }
+      this.snapshotTimer = setTimeout(async () => {
+        try {
+          await generateSnapshot();
+        } catch (error) {
+          console.error("Failed to generate snapshot:", error);
+        }
+      }, 2000);
     }
     this.props.handleFetchAuthed();
     this.props.handleFetchDefaultSyncOption();
@@ -117,9 +125,10 @@ class Header extends React.Component<HeaderProps, HeaderState> {
         this.setState({ isDataChange: true });
       }
 
-      ipcRenderer.on("reading-finished", async (event: any, config: any) => {
+      this.readingFinishedHandler = async (event: any, config: any) => {
         this.handleFinishReading();
-      });
+      };
+      ipcRenderer.on("reading-finished", this.readingFinishedHandler);
     } else {
       upgradeConfig();
       const status = await LocalFileManager.getPermissionStatus();
@@ -140,11 +149,12 @@ class Header extends React.Component<HeaderProps, HeaderState> {
         this.props.handleLocalFileDialog(true);
       }
     }
-    window.addEventListener("resize", () => {
+    this.resizeHandler = () => {
       this.setState({ width: document.body.clientWidth });
-    });
+    };
+    window.addEventListener("resize", this.resizeHandler);
     this.props.handleCloudSyncFunc(this.handleCloudSync);
-    document.addEventListener("visibilitychange", async (event) => {
+    this.visibilityChangeHandler = async (event) => {
       if (
         document.visibilityState === "visible" &&
         !isElectron &&
@@ -153,7 +163,36 @@ class Header extends React.Component<HeaderProps, HeaderState> {
         await this.handleFinishReading();
         // ConfigService.setReaderConfig("isFinishWebReading", "no");
       }
-    });
+    };
+    document.addEventListener("visibilitychange", this.visibilityChangeHandler);
+  }
+  componentWillUnmount() {
+    if (this.snapshotTimer) {
+      clearTimeout(this.snapshotTimer);
+      this.snapshotTimer = null;
+    }
+    if (this.timer) {
+      clearInterval(this.timer);
+    }
+    if (this.resizeHandler) {
+      window.removeEventListener("resize", this.resizeHandler);
+      this.resizeHandler = null;
+    }
+    if (this.visibilityChangeHandler) {
+      document.removeEventListener(
+        "visibilitychange",
+        this.visibilityChangeHandler
+      );
+      this.visibilityChangeHandler = null;
+    }
+    if (isElectron && this.readingFinishedHandler) {
+      const { ipcRenderer } = window.require("electron");
+      ipcRenderer.removeListener(
+        "reading-finished",
+        this.readingFinishedHandler
+      );
+      this.readingFinishedHandler = null;
+    }
   }
   async UNSAFE_componentWillReceiveProps(
     nextProps: Readonly<HeaderProps>,

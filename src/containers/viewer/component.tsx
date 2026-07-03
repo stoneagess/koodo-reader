@@ -36,6 +36,8 @@ let lock = false; //prevent from clicking too fasts
 
 class Viewer extends React.Component<ViewerProps, ViewerState> {
   lock: boolean;
+  private resizeHandler: ((event: Event) => void) | null = null;
+  private resizeTimer: NodeJS.Timeout | null = null;
   constructor(props: ViewerProps) {
     super(props);
     this.state = {
@@ -85,13 +87,28 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       )
     );
     this.props.handleRenderBookFunc(this.handleRenderBook);
-    let resizeTimer: NodeJS.Timeout;
-    window.addEventListener("resize", (event) => {
-      clearTimeout(resizeTimer);
-      resizeTimer = setTimeout(() => {
+    this.resizeHandler = (event) => {
+      if (this.resizeTimer) {
+        clearTimeout(this.resizeTimer);
+      }
+      this.resizeTimer = setTimeout(() => {
         BookUtil.reloadBooks(this.props.currentBook);
-      }, 300); // 300ms 防抖
-    });
+      }, 300); // 300ms debounce
+    };
+    window.addEventListener("resize", this.resizeHandler);
+  }
+  componentWillUnmount() {
+    if (this.resizeTimer) {
+      clearTimeout(this.resizeTimer);
+      this.resizeTimer = null;
+    }
+    if (this.resizeHandler) {
+      window.removeEventListener("resize", this.resizeHandler);
+      this.resizeHandler = null;
+    }
+    if (this.state.rendition) {
+      this.state.rendition.removeContent();
+    }
   }
   async UNSAFE_componentWillReceiveProps(nextProps: ViewerProps) {
     if (
