@@ -50,19 +50,28 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
     }
     let totalDuration = 0;
     let seconds = 0;
+    let hasLoadedTotalDuration = false;
 
     this.tickTimer = setInterval(() => {
-      if (totalDuration === 0) {
+      // getObjectConfig() parses the whole config object. Load it once instead
+      // of re-reading it every 5s for books whose readingTime is still 0.
+      if (!hasLoadedTotalDuration) {
         totalDuration = ConfigService.getObjectConfig(
           this.props.currentBook.key,
           "readingTime",
           0
         );
+        hasLoadedTotalDuration = true;
       }
       if (this.props.currentBook.key) {
         seconds += 5;
-        this.setState({ totalDuration: totalDuration + seconds });
-        this.setState({ currentDuration: seconds });
+        // One setState instead of two: React 17 does not batch updates inside
+        // timers, so the original version re-rendered the reader tree twice
+        // every 5 seconds.
+        this.setState({
+          totalDuration: totalDuration + seconds,
+          currentDuration: seconds,
+        });
         ConfigService.setObjectConfig(
           this.props.currentBook.key,
           totalDuration + seconds,
