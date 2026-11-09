@@ -18,12 +18,13 @@ const log = require("electron-log/main");
 const os = require("os");
 const store = new Store();
 const fs = require("fs");
-// Database IPC handlers only need SqlStatement (static SQL strings). The CJS
-// build exposes a byte-identical definition and loads in ~168ms, while the ESM
-// build imports AWS / Mega / WebDAV / SFTP SDKs and BLOCKS the main process for
-// ~1.2-1.8s (a 10ms timer recorded 0 ticks during that import). Verified that
-// sqlStatement / jsonToSqlite / sqliteToJson match exactly between builds.
-const { SqlStatement } = require("./src/assets/lib/kookit-extra-browser.min.js");
+// Database IPC handlers only need SqlStatement. sqlStatement.node.js is a
+// generated, dependency-free copy of that object (verified item-by-item
+// against the upstream bundle). Loading the ESM bundle here would pull in the
+// AWS / Mega / WebDAV / SFTP graph and block the main process for ~1.2s; the
+// browser bundle cannot be required at all because it imports
+// react-device-detect, which is not shipped in the packaged node_modules.
+const { SqlStatement } = require("./src/assets/lib/sqlStatement.node.js");
 // Cloud-sync and encryption handlers still need the Node-only ESM build. Load
 // it lazily on first use (never during startup), sharing one promise so the
 // cost is paid at most once per process.
