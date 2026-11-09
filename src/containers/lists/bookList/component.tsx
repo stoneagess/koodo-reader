@@ -148,14 +148,22 @@ class BookList extends React.Component<BookListProps, BookListState> {
     const { books } = this.handleBooks();
     const displayedBooks = books.slice(0, this.state.displayedBooksCount);
 
-    const fullBooksData: Book[] = await DatabaseService.getRecordsByKeys(
-      displayedBooks.map((book) => book.key),
-      "books"
-    );
-    const bookMap = new Map(fullBooksData.map((book) => [book.key, book]));
-    const sortedBooks = displayedBooks
-      .map((book) => bookMap.get(book.key))
-      .filter((book) => book) as Book[];
+    let sortedBooks: Book[];
+    if (this.props.isSearch) {
+      // searchBooksByKeyword() returns "SELECT * FROM books" rows, so search
+      // results are already complete book objects. Skip the extra IPC query
+      // that the other modes need.
+      sortedBooks = displayedBooks as Book[];
+    } else {
+      const fullBooksData: Book[] = await DatabaseService.getRecordsByKeys(
+        displayedBooks.map((book) => book.key),
+        "books"
+      );
+      const bookMap = new Map(fullBooksData.map((book) => [book.key, book]));
+      sortedBooks = displayedBooks
+        .map((book) => bookMap.get(book.key))
+        .filter((book) => book) as Book[];
+    }
 
     if (token !== this.loadBooksToken) {
       return;
@@ -234,14 +242,21 @@ class BookList extends React.Component<BookListProps, BookListState> {
 
       // 加载新增的书籍数据
       const newBooks = books.slice(displayedBooksCount, newDisplayedBooksCount);
-      const newFullBooksData: Book[] = await DatabaseService.getRecordsByKeys(
-        newBooks.map((book) => book.key),
-        "books"
-      );
-      const bookMap = new Map(newFullBooksData.map((book) => [book.key, book]));
-      const sortedNewBooks = newBooks
-        .map((book) => bookMap.get(book.key))
-        .filter((book) => book) as Book[];
+      let sortedNewBooks: Book[];
+      if (this.props.isSearch) {
+        sortedNewBooks = newBooks as Book[];
+      } else {
+        const newFullBooksData: Book[] = await DatabaseService.getRecordsByKeys(
+          newBooks.map((book) => book.key),
+          "books"
+        );
+        const bookMap = new Map(
+          newFullBooksData.map((book) => [book.key, book])
+        );
+        sortedNewBooks = newBooks
+          .map((book) => bookMap.get(book.key))
+          .filter((book) => book) as Book[];
+      }
 
       this.setState(
         {
@@ -304,9 +319,11 @@ class BookList extends React.Component<BookListProps, BookListState> {
       currentBookMode = bookMode;
     }
 
-    // 使用状态中已加载的完整书籍数据
+    // Search results are already complete book rows. Rendering every hit at
+    // once used to freeze the library for broad keywords, so cap them to the
+    // current page just like the normal list. Non-search paths are unchanged.
     const displayedBooks = this.props.isSearch
-      ? books
+      ? books.slice(0, this.state.displayedBooksCount)
       : this.state.fullBooksData;
 
     return displayedBooks.map((item: BookModel, index: number) => {
