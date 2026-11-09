@@ -18,23 +18,30 @@ const log = require("electron-log/main");
 const os = require("os");
 const store = new Store();
 const fs = require("fs");
-// kookit-extra.min.mjs pulls in the cloud SDKs; evaluating it the first time
-// costs ~1.8s (measured in Node; 0.07ms once cached). Six IPC handlers used
-// to await import() it individually, so whichever handler ran first paid that
-// cost -- often the first search after a restart. Start loading it at process
-// startup and share one promise across all handlers.
-const kookitExtraLoadStartedAt = Date.now();
-const kookitExtraPromise = import("./src/assets/lib/kookit-extra.min.mjs").then(
-  (mod) => {
-    console.log(
-      `[perf] kookit-extra ESM ready in ${
-        Date.now() - kookitExtraLoadStartedAt
-      }ms`
+// Database IPC handlers only need SqlStatement (static SQL strings). The CJS
+// build exposes a byte-identical definition and loads in ~168ms, while the ESM
+// build imports AWS / Mega / WebDAV / SFTP SDKs and BLOCKS the main process for
+// ~1.2-1.8s (a 10ms timer recorded 0 ticks during that import). Verified that
+// sqlStatement / jsonToSqlite / sqliteToJson match exactly between builds.
+const { SqlStatement } = require("./src/assets/lib/kookit-extra-browser.min.js");
+// Cloud-sync and encryption handlers still need the Node-only ESM build. Load
+// it lazily on first use (never during startup), sharing one promise so the
+// cost is paid at most once per process.
+let kookitExtraPromise = null;
+const getKookitExtra = () => {
+  if (!kookitExtraPromise) {
+    const startedAt = Date.now();
+    kookitExtraPromise = import("./src/assets/lib/kookit-extra.min.mjs").then(
+      (mod) => {
+        console.log(
+          `[perf] kookit-extra ESM ready in ${Date.now() - startedAt}ms`
+        );
+        return mod;
+      }
     );
-    return mod;
   }
-);
-const getKookitExtra = () => kookitExtraPromise;
+  return kookitExtraPromise;
+};
 const configDir = app.getPath("userData");
 const dirPath = path.join(configDir, "uploads");
 const packageJson = require("./package.json");
@@ -691,8 +698,7 @@ const createMainWin = () => {
     }
   });
   ipcMain.handle("custom-database-command", async (event, config) => {
-    const { SqlStatement } =
-      await getKookitExtra();
+    // SqlStatement is the static CJS require at the top of this file.
     let { query, storagePath, data, dbName, executeType } = config;
     let db = getDBConnection(dbName, storagePath, SqlStatement.sqlStatement);
     const row = db.prepare(query);
@@ -705,8 +711,7 @@ const createMainWin = () => {
     return result;
   });
   ipcMain.handle("database-command", async (event, config) => {
-    const { SqlStatement } =
-      await getKookitExtra();
+    // SqlStatement is the static CJS require at the top of this file.
     let { statement, statementType, executeType, dbName, data, storagePath } =
       config;
 

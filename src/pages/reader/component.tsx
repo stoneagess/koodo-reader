@@ -55,7 +55,10 @@ class Reader extends React.Component<ReaderProps, ReaderState> {
     this.tickTimer = setInterval(() => {
       // getObjectConfig() parses the whole config object. Load it once instead
       // of re-reading it every 5s for books whose readingTime is still 0.
-      if (!hasLoadedTotalDuration) {
+      // currentBook.key may still be empty during the first ticks. Only latch
+      // the baseline once the book is known, otherwise the reading-time base
+      // would stay 0 forever for books loaded after mount.
+      if (!hasLoadedTotalDuration && this.props.currentBook.key) {
         totalDuration = ConfigService.getObjectConfig(
           this.props.currentBook.key,
           "readingTime",

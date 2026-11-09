@@ -233,10 +233,12 @@ class BookList extends React.Component<BookListProps, BookListState> {
 
     this.setState({ isLoadingMore: true });
     this.props.handleLoadMore(true);
-    // Search results are already in memory (no DB query in this mode), so the
-    // 100ms gap between batches only delays the first search. Keep the
-    // original delay for every other mode to avoid changing their behaviour.
-    const batchDelay = this.props.isSearch ? 0 : 100;
+    // Search results are already in memory (no DB query in this mode), so a
+    // 100ms gap only delays the first search. Use roughly one frame (16ms)
+    // instead of 0 so the browser can still paint between batches -- a 0ms
+    // delay would mount ~3 batches of 48 items back-to-back and reintroduce
+    // the first-search freeze. Other modes keep the original 100ms cadence.
+    const batchDelay = this.props.isSearch ? 16 : 100;
     // 异步加载更多书籍数据
     setTimeout(async () => {
       const newDisplayedBooksCount = Math.min(

@@ -134,6 +134,7 @@
       "!**/node_modules/better-sqlite3/build/Release/obj*/**",
       "package.json",
       "src/assets/lib/kookit-extra.min.mjs",
+      "src/assets/lib/kookit-extra-browser.min.js",
       "main.js"
     ],
     "protocols": {
