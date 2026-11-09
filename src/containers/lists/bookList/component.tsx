@@ -161,7 +161,9 @@ class BookList extends React.Component<BookListProps, BookListState> {
       return;
     }
 
-    this.setState({ fullBooksData: sortedBooks });
+    this.setState({ fullBooksData: sortedBooks }, () => {
+      this.fillViewportIfNeeded();
+    });
   };
   handleFinishReading = async () => {
     if (!this.scrollContainer.current) return;
@@ -189,6 +191,19 @@ class BookList extends React.Component<BookListProps, BookListState> {
     }
   };
 
+  // When the rendered page is shorter than the scroll container there is no
+  // scrollbar, so a scroll event can never fire and the remaining books would
+  // never load. Keep growing the page in batches until it overflows.
+  fillViewportIfNeeded = () => {
+    const container = this.scrollContainer.current;
+    if (!container || this.state.isLoadingMore) return;
+    const { books } = this.handleBooks();
+    if (this.state.displayedBooksCount >= books.length) return;
+    if (container.scrollHeight <= container.clientHeight + 300) {
+      this.loadMoreBooks();
+    }
+  };
+
   handleScroll = () => {
     const scrollContainer = this.scrollContainer.current;
     if (!scrollContainer || this.state.isLoadingMore) return;
@@ -202,9 +217,9 @@ class BookList extends React.Component<BookListProps, BookListState> {
 
   loadMoreBooks = () => {
     const { books } = this.handleBooks();
-    const { displayedBooksCount } = this.state;
+    const { displayedBooksCount, isLoadingMore } = this.state;
 
-    if (displayedBooksCount >= books.length) {
+    if (isLoadingMore || displayedBooksCount >= books.length) {
       return; // 已经显示所有图书
     }
 
@@ -228,11 +243,16 @@ class BookList extends React.Component<BookListProps, BookListState> {
         .map((book) => bookMap.get(book.key))
         .filter((book) => book) as Book[];
 
-      this.setState({
-        displayedBooksCount: newDisplayedBooksCount,
-        isLoadingMore: false,
-        fullBooksData: [...this.state.fullBooksData, ...sortedNewBooks],
-      });
+      this.setState(
+        {
+          displayedBooksCount: newDisplayedBooksCount,
+          isLoadingMore: false,
+          fullBooksData: [...this.state.fullBooksData, ...sortedNewBooks],
+        },
+        () => {
+          this.fillViewportIfNeeded();
+        }
+      );
     }, 100);
   };
 

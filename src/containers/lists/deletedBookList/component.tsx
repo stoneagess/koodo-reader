@@ -109,18 +109,36 @@ class BookList extends React.Component<BookListProps, BookListState> {
         .map((key) => recordMap.get(key))
         .filter((book) => book) as BookModel[];
 
-      this.setState({
-        fullBooksData,
-        displayedBooksCount: PAGE_SIZE,
-        isLoading: false,
-      });
-      if (this.scrollContainer.current) {
-        this.scrollContainer.current.scrollTop = 0;
-      }
+      this.setState(
+        {
+          fullBooksData,
+          displayedBooksCount: PAGE_SIZE,
+          isLoading: false,
+        },
+        () => {
+          if (this.scrollContainer.current) {
+            this.scrollContainer.current.scrollTop = 0;
+          }
+          this.fillViewportIfNeeded();
+        }
+      );
     } catch (error) {
       console.error("Failed to load deleted books:", error);
       if (token !== this.loadToken) return;
       this.setState({ fullBooksData: [], isLoading: false });
+    }
+  };
+
+  // If the page is shorter than the scroll container there is no scrollbar,
+  // so onScroll can never fire and the rest of the trash would stay hidden.
+  fillViewportIfNeeded = () => {
+    const container = this.scrollContainer.current;
+    if (!container) return;
+    if (this.state.displayedBooksCount >= this.state.fullBooksData.length) {
+      return;
+    }
+    if (container.scrollHeight <= container.clientHeight + 300) {
+      this.loadMore();
     }
   };
 
@@ -136,12 +154,15 @@ class BookList extends React.Component<BookListProps, BookListState> {
   loadMore = () => {
     const { fullBooksData, displayedBooksCount } = this.state;
     if (displayedBooksCount >= fullBooksData.length) return;
-    this.setState({
-      displayedBooksCount: Math.min(
-        displayedBooksCount + PAGE_SIZE,
-        fullBooksData.length
-      ),
-    });
+    this.setState(
+      {
+        displayedBooksCount: Math.min(
+          displayedBooksCount + PAGE_SIZE,
+          fullBooksData.length
+        ),
+      },
+      () => this.fillViewportIfNeeded()
+    );
   };
 
   renderBookList = () => {

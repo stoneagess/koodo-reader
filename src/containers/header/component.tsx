@@ -57,7 +57,6 @@ class Header extends React.Component<HeaderProps, HeaderState> {
     | ((event: any, config: any) => void)
     | null = null;
   private snapshotTimer: NodeJS.Timeout | null = null;
-  private snapshotIdleId: number | null = null;
   constructor(props: HeaderProps) {
     super(props);
 
@@ -87,7 +86,9 @@ class Header extends React.Component<HeaderProps, HeaderState> {
       };
       const requestIdle = (window as any).requestIdleCallback;
       if (typeof requestIdle === "function") {
-        this.snapshotIdleId = requestIdle(runSnapshot, { timeout: 60000 });
+        // Do not cancel this on unmount: generateSnapshot() is independent of
+        // this component, and switching to the reader route unmounts Manager.
+        requestIdle(runSnapshot, { timeout: 60000 });
       } else {
         this.snapshotTimer = setTimeout(runSnapshot, 15000);
       }
@@ -182,13 +183,6 @@ class Header extends React.Component<HeaderProps, HeaderState> {
     if (this.snapshotTimer) {
       clearTimeout(this.snapshotTimer);
       this.snapshotTimer = null;
-    }
-    if (
-      this.snapshotIdleId !== null &&
-      typeof (window as any).cancelIdleCallback === "function"
-    ) {
-      (window as any).cancelIdleCallback(this.snapshotIdleId);
-      this.snapshotIdleId = null;
     }
     if (this.timer) {
       clearInterval(this.timer);

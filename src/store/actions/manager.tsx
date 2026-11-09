@@ -198,7 +198,9 @@ export function handleFetchBooks() {
       ConfigService.getAllListConfig("deletedBooks") || [];
     const deletedBookKeys: string[] = [];
     const seenDeletedKeys = new Set<string>();
-    for (const key of rawDeletedBookKeys) {
+    for (const key of Array.isArray(rawDeletedBookKeys)
+      ? rawDeletedBookKeys
+      : []) {
       if (typeof key === "string" && key && !seenDeletedKeys.has(key)) {
         seenDeletedKeys.add(key);
         deletedBookKeys.push(key);

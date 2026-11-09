@@ -76,18 +76,30 @@ class DeleteDialog extends React.Component<
     toast.loading(this.props.t("Deleting..."), {
       id: "delete-books",
     });
-    let keyArr: string[] = (
-      ConfigService.getAllListConfig("deletedBooks") || []
-    ).filter((key: any) => typeof key === "string" && key);
+    const rawKeys = ConfigService.getAllListConfig("deletedBooks") || [];
+    const keyArr: string[] = [];
+    const seen = new Set<string>();
+    for (const key of Array.isArray(rawKeys) ? rawKeys : []) {
+      if (typeof key === "string" && key && !seen.has(key)) {
+        seen.add(key);
+        keyArr.push(key);
+      }
+    }
     // Batch load the records instead of one getRecord() IPC call per book.
     // With a large trash this used to freeze the app for a long time.
     let fullDeteletedBooks: any[] = [];
-    for (let i = 0; i < keyArr.length; i += 400) {
-      const chunk = await DatabaseService.getRecordsByKeys(
-        keyArr.slice(i, i + 400),
-        "books"
-      );
-      fullDeteletedBooks = fullDeteletedBooks.concat(chunk || []);
+    try {
+      for (let i = 0; i < keyArr.length; i += 400) {
+        const chunk = await DatabaseService.getRecordsByKeys(
+          keyArr.slice(i, i + 400),
+          "books"
+        );
+        fullDeteletedBooks = fullDeteletedBooks.concat(chunk || []);
+      }
+    } catch (error) {
+      // Still clear the trash even if format lookup fails; deleteBook() falls
+      // back to "epub" and always removes the database record.
+      console.error("Failed to load deleted book records:", error);
     }
     const formatMap = new Map<string, string>();
     for (const book of fullDeteletedBooks) {
