@@ -21,6 +21,7 @@ const fs = require("fs");
 const configDir = app.getPath("userData");
 const dirPath = path.join(configDir, "uploads");
 const packageJson = require("./package.json");
+let isQuitting = false;
 let mainWin;
 let readerWindow;
 let readerWindowList = [];
@@ -239,6 +240,15 @@ const createMainWin = () => {
       }
     }
     mainWin = null;
+    // Closing the main window must end the app. Reader / dict / trans / link /
+    // chat windows are all independent (no parent), so at least one of them
+    // usually survives; window-all-closed then never fires and the whole
+    // process tree stays in the background. app.quit() destroys them all and
+    // still runs their close handlers (window bounds, reading-finished).
+    if (!isQuitting) {
+      isQuitting = true;
+      app.quit();
+    }
   });
   mainWin.on("resize", () => {
     if (mainView) {
@@ -1111,8 +1121,14 @@ const createMainWin = () => {
 app.on("ready", () => {
   createMainWin();
 });
+app.on("before-quit", () => {
+  isQuitting = true;
+});
 app.on("window-all-closed", () => {
-  app.quit();
+  if (!isQuitting) {
+    isQuitting = true;
+    app.quit();
+  }
 });
 app.on("open-file", (e, pathToFile) => {
   filePath = pathToFile;
