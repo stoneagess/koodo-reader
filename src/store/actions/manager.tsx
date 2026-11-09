@@ -191,7 +191,19 @@ export function handleFetchBooks() {
       bookList = await BookUtil.getBookKeysWithSort(sortField, orderField);
     }
 
-    let deletedBookKeys = ConfigService.getAllListConfig("deletedBooks");
+    // Legacy or damaged config may contain null, empty or duplicate keys.
+    // Sanitize the trash list so the UI never queries or renders invalid
+    // records (which used to cause extra IPC round trips per bad key).
+    const rawDeletedBookKeys =
+      ConfigService.getAllListConfig("deletedBooks") || [];
+    const deletedBookKeys: string[] = [];
+    const seenDeletedKeys = new Set<string>();
+    for (const key of rawDeletedBookKeys) {
+      if (typeof key === "string" && key && !seenDeletedKeys.has(key)) {
+        seenDeletedKeys.add(key);
+        deletedBookKeys.push(key);
+      }
+    }
     let books = bookList.filter(
       (item: { key: string }) => !deletedBookKeys.includes(item.key)
     );

@@ -209,29 +209,30 @@ class ImportLocal extends React.Component<ImportLocalProps, ImportLocalState> {
     let bookName = file.name.substr(0, file.name.length - extension.length - 1);
     let result: BookModel;
     return new Promise<void>(async (resolve) => {
-      let isRepeat = false;
       let repeatBook: BookModel | null = await BookUtil.getBookByMd5(md5);
       if (repeatBook) {
-        isRepeat = true;
-        if (this.props.books && this.props.books.length > 0) {
-          this.props.books.forEach((item) => {
-            if (item.key === repeatBook!.key) {
-              toast.error(this.props.t("Duplicate book"));
-              return resolve();
-            }
-          });
-        }
-        if (this.props.deletedBooks && this.props.deletedBooks.length > 0) {
-          this.props.deletedBooks.forEach((item) => {
-            if (item.key === repeatBook!.key) {
-              toast.error(this.props.t("Duplicate book in trash bin"));
-              return resolve();
-            }
-          });
+        // resolve() inside forEach() only returns from the callback, so it
+        // used to fire once per matching entry. Use some() to show exactly one
+        // message and resolve the import immediately.
+        const isInLibrary = (this.props.books || []).some(
+          (item) => item && item.key === repeatBook!.key
+        );
+        const isInTrash = (this.props.deletedBooks || []).some(
+          (item) => item && item.key === repeatBook!.key
+        );
+        if (isInLibrary) {
+          toast.error(this.props.t("Duplicate book"));
+        } else if (isInTrash) {
+          toast.error(this.props.t("Duplicate book in trash bin"));
+        } else {
+          // The record still exists in the database but is neither on a shelf
+          // nor in the trash. Don't fail silently without any feedback.
+          console.warn("Orphan book record found for md5", md5, repeatBook);
+          toast.error(this.props.t("Duplicate book"));
         }
         return resolve();
       }
-      if (!isRepeat) {
+      if (!repeatBook) {
         let reader = new FileReader();
         reader.onload = async (event) => {
           if (!event.target) {
@@ -398,19 +399,23 @@ class ImportLocal extends React.Component<ImportLocalProps, ImportLocalState> {
                           //get all files in the folder
                           const fs = window.require("fs");
                           const path = window.require("path");
-                          const getAllFiles = (dirPath: string): string[] => {
+                          const getAllFiles = async (
+                            dirPath: string
+                          ): Promise<string[]> => {
                             let files: string[] = [];
 
                             try {
-                              const items = fs.readdirSync(dirPath);
+                              const items = await fs.promises.readdir(dirPath);
 
                               for (const item of items) {
                                 const fullPath = path.join(dirPath, item);
-                                const stat = fs.statSync(fullPath);
+                                const stat = await fs.promises.stat(fullPath);
 
                                 if (stat.isDirectory()) {
                                   // Recursively get files from subdirectories
-                                  files = files.concat(getAllFiles(fullPath));
+                                  files = files.concat(
+                                    await getAllFiles(fullPath)
+                                  );
                                 } else if (stat.isFile()) {
                                   // Check if file has supported format
                                   const ext = path
@@ -438,7 +443,7 @@ class ImportLocal extends React.Component<ImportLocalProps, ImportLocalState> {
                           };
 
                           // Get all supported book files
-                          const allFiles = getAllFiles(newPath);
+                          const allFiles = await getAllFiles(newPath);
                           // Process each file
                           for (const filePath of allFiles) {
                             try {

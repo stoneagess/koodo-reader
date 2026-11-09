@@ -38,6 +38,14 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
   lock: boolean;
   private resizeHandler: ((event: Event) => void) | null = null;
   private resizeTimer: NodeJS.Timeout | null = null;
+  private replaceRulesCache:
+    | { bookKey: string; rules: any[]; time: number }
+    | null = null;
+  private highlightCache:
+    | { bookKey: string; notes: Note[]; time: number }
+    | null = null;
+  private locationTimer: NodeJS.Timeout | null = null;
+  private pendingLocation: any = null;
   constructor(props: ViewerProps) {
     super(props);
     this.state = {
@@ -106,6 +114,7 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       window.removeEventListener("resize", this.resizeHandler);
       this.resizeHandler = null;
     }
+    this.flushLocation();
     if (this.state.rendition) {
       this.state.rendition.removeContent();
     }
@@ -130,9 +139,8 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
     }
   }
   handleHighlight = async (rendition: any) => {
-    let highlighters: any = await DatabaseService.getRecordsByBookKey(
-      this.props.currentBook.key,
-      "notes"
+    let highlighters: any = await this.getBookHighlighters(
+      this.props.currentBook.key
     );
     if (!highlighters) return;
     let highlightersByChapter = highlighters.filter((item: Note) => {
@@ -201,6 +209,22 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       );
     }
   };
+  getBookHighlighters = async (bookKey: string) => {
+    if (
+      this.highlightCache &&
+      this.highlightCache.bookKey === bookKey &&
+      Date.now() - this.highlightCache.time < 3000
+    ) {
+      return this.highlightCache.notes;
+    }
+    const notes = await DatabaseService.getRecordsByBookKey(bookKey, "notes");
+    this.highlightCache = {
+      bookKey,
+      notes,
+      time: Date.now(),
+    };
+    return notes;
+  };
   handleNoteClick = (event: Event) => {
     this.props.handleNoteKey((event.target as any).dataset.key);
     this.props.handleMenuMode("note");
@@ -210,6 +234,13 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
   // 加载替换规则
   loadReplaceRules = async (bookKey: string) => {
     try {
+      if (
+        this.replaceRulesCache &&
+        this.replaceRulesCache.bookKey === bookKey &&
+        Date.now() - this.replaceRulesCache.time < 5000
+      ) {
+        return this.replaceRulesCache.rules;
+      }
       const allRules: ReplaceRule[] = await DatabaseService.getAllRecords(
         "replaceRules"
       );
@@ -229,7 +260,13 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       const mergedRules = [...globalRules, ...bookRules];
 
       // 解析并返回
-      return ReplaceUtil.buildParsedRules(mergedRules);
+      const rules = ReplaceUtil.buildParsedRules(mergedRules);
+      this.replaceRulesCache = {
+        bookKey,
+        rules,
+        time: Date.now(),
+      };
+      return rules;
     } catch (error) {
       console.error("Failed to load replace rules:", error);
       return [];
@@ -543,11 +580,28 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       return;
     }
     let position = this.props.htmlBook.rendition.getPosition();
+    this.pendingLocation = position;
+    if (this.locationTimer) {
+      clearTimeout(this.locationTimer);
+    }
+    this.locationTimer = setTimeout(() => {
+      this.flushLocation();
+    }, 300);
+  };
+  flushLocation = () => {
+    if (!this.pendingLocation) {
+      return;
+    }
     ConfigService.setObjectConfig(
       this.props.currentBook.key,
-      position,
+      this.pendingLocation,
       "recordLocation"
     );
+    this.pendingLocation = null;
+    if (this.locationTimer) {
+      clearTimeout(this.locationTimer);
+      this.locationTimer = null;
+    }
   };
   handleBindGesture = () => {
     let docs = getIframeDoc(this.props.currentBook.format);

@@ -76,24 +76,29 @@ class DeleteDialog extends React.Component<
     toast.loading(this.props.t("Deleting..."), {
       id: "delete-books",
     });
-    let keyArr = ConfigService.getAllListConfig("deletedBooks");
+    let keyArr: string[] = (
+      ConfigService.getAllListConfig("deletedBooks") || []
+    ).filter((key: any) => typeof key === "string" && key);
+    // Batch load the records instead of one getRecord() IPC call per book.
+    // With a large trash this used to freeze the app for a long time.
     let fullDeteletedBooks: any[] = [];
-    for (let i = 0; i < this.props.deletedBooks.length; i++) {
-      let deletedBook = await DatabaseService.getRecord(
-        this.props.deletedBooks[i].key,
+    for (let i = 0; i < keyArr.length; i += 400) {
+      const chunk = await DatabaseService.getRecordsByKeys(
+        keyArr.slice(i, i + 400),
         "books"
       );
-      if (deletedBook) {
-        fullDeteletedBooks.push(deletedBook);
+      fullDeteletedBooks = fullDeteletedBooks.concat(chunk || []);
+    }
+    const formatMap = new Map<string, string>();
+    for (const book of fullDeteletedBooks) {
+      if (book && book.key && book.format) {
+        formatMap.set(book.key, book.format.toLowerCase());
       }
     }
     for (let i = 0; i < keyArr.length; i++) {
-      let format = fullDeteletedBooks
-        .find((item) => item.key === keyArr[i])
-        ?.format.toLowerCase();
-      await this.deleteBook(keyArr[i], format || "epub");
+      await this.deleteBook(keyArr[i], formatMap.get(keyArr[i]) || "epub");
     }
-    if (this.props.books.length === 0) {
+    if (!this.props.books || this.props.books.length === 0) {
       this.props.history.push("/manager/empty");
     }
     this.props.handleFetchBooks();

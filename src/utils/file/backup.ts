@@ -249,25 +249,18 @@ export const zipBook = (zip: any) => {
   return new Promise<boolean>(async (resolve) => {
     let books = await DatabaseService.getAllRecords("books");
     let bookZip = zip.folder("book");
-    let data: any = [];
-    books &&
-      books.forEach((item) => {
-        data.push(
-          BookUtil.fetchBook(
-            item.key,
-            item.format.toLowerCase(),
-            false,
-            item.path
-          )
-        );
-      });
     try {
-      let results = await Promise.all(data);
       for (let i = 0; i < books.length; i++) {
-        results[i] &&
+        const result = await BookUtil.fetchBook(
+          books[i].key,
+          books[i].format.toLowerCase(),
+          false,
+          books[i].path
+        );
+        result &&
           bookZip.file(
             `${books[i].key}.${books[i].format.toLocaleLowerCase()}`,
-            results[i]
+            result
           );
       }
       resolve(true);

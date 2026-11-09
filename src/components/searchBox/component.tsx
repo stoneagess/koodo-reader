@@ -1,4 +1,4 @@
-import React from "react";
+﻿import React from "react";
 import "./searchBox.css";
 import { SearchBoxProps, SearchBoxState } from "./interface";
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
@@ -9,6 +9,8 @@ import ReplaceUtil from "../../utils/reader/replaceUtil";
 import ReplaceRule from "../../models/ReplaceRule";
 
 class SearchBox extends React.Component<SearchBoxProps, SearchBoxState> {
+  private searchToken = 0;
+  private searchChunkTimer: NodeJS.Timeout | null = null;
   constructor(props: SearchBoxProps) {
     super(props);
     this.state = {
@@ -21,6 +23,16 @@ class SearchBox extends React.Component<SearchBoxProps, SearchBoxState> {
       searchBox && searchBox.focus();
     }
   }
+  componentWillUnmount() {
+    this.cancelPendingSearch();
+  }
+  cancelPendingSearch = () => {
+    this.searchToken++;
+    if (this.searchChunkTimer) {
+      clearTimeout(this.searchChunkTimer);
+      this.searchChunkTimer = null;
+    }
+  };
   handleMouse = async () => {
     let value = (this.refs.searchBox as any).value;
     if (this.props.isNavSearch) {
@@ -84,9 +96,14 @@ class SearchBox extends React.Component<SearchBoxProps, SearchBoxState> {
     }
   };
   search = async (q: string) => {
+    const token = ++this.searchToken;
+    if (this.searchChunkTimer) {
+      clearTimeout(this.searchChunkTimer);
+      this.searchChunkTimer = null;
+    }
     this.props.handleNavSearchState("searching");
     
-    // 加载替换规则
+    // 鍔犺浇鏇挎崲瑙勫垯
     let replaceRules: any[] = [];
     try {
       const allRules: ReplaceRule[] = await DatabaseService.getAllRecords(
@@ -94,32 +111,39 @@ class SearchBox extends React.Component<SearchBoxProps, SearchBoxState> {
       );
       const bookKey = this.props.htmlBook?.key || "";
       
-      // 加载全局规则
+      // 鍔犺浇鍏ㄥ眬瑙勫垯
       const globalRules = allRules.filter(
         (r: ReplaceRule) => r.scope === "all" && r.isEnabled
       );
-      // 加载书籍专属规则
+      // 鍔犺浇涔︾睄涓撳睘瑙勫垯
       const bookRules = allRules.filter(
         (r: ReplaceRule) =>
           r.bookKey === bookKey && r.scope === "current" && r.isEnabled
       );
-      // 合并规则
+      // 鍚堝苟瑙勫垯
       const mergedRules = [...globalRules, ...bookRules];
       replaceRules = ReplaceUtil.buildParsedRules(mergedRules);
     } catch (error) {
       console.error("Failed to load replace rules for search:", error);
     }
 
-    // 执行搜索
+    // 鎵ц鎼滅储
     let searchList = await this.props.htmlBook.rendition.doSearch(q);
+    if (token !== this.searchToken) {
+      return;
+    }
     
-    // 如果有替换规则，也搜索原始词
+    // 濡傛灉鏈夋浛鎹㈣鍒欙紝涔熸悳绱㈠師濮嬭瘝
     if (replaceRules.length > 0) {
       const originalTerms = ReplaceUtil.reverseSearch(q, replaceRules);
       for (const originalTerm of originalTerms) {
         if (originalTerm && originalTerm !== q) {
-          const additionalResults = await this.props.htmlBook.rendition.doSearch(originalTerm);
-          // 合并结果，避免重复
+          const additionalResults =
+            await this.props.htmlBook.rendition.doSearch(originalTerm);
+          if (token !== this.searchToken) {
+            return;
+          }
+          // 鍚堝苟缁撴灉锛岄伩鍏嶉噸澶?
           for (const result of additionalResults) {
             const isDuplicate = searchList.some(
               (existing: any) => 
@@ -167,28 +191,45 @@ class SearchBox extends React.Component<SearchBoxProps, SearchBoxState> {
       return 0;
     });
     
-    this.props.handleSearchList(
-      searchList.map((item: any) => {
-        const regex = new RegExp(
-          q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-          "gi"
-        );
-        // 对搜索结果的摘录应用替换规则（显示替换后的内容）
-        let excerpt = item.excerpt;
-        if (replaceRules.length > 0) {
-          excerpt = ReplaceUtil.applyRulesToSearchResult(excerpt, replaceRules);
-        }
-        item.excerpt = excerpt.replace(
-          regex,
-          `<span class="content-search-text">$&</span>`
-        );
-        return item;
-      })
-    );
-    this.props.handleNavSearchState("done");
+    const formattedSearchList = searchList.map((item: any) => {
+      const regex = new RegExp(
+        q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        "gi"
+      );
+      let excerpt = item.excerpt;
+      if (replaceRules.length > 0) {
+        excerpt = ReplaceUtil.applyRulesToSearchResult(excerpt, replaceRules);
+      }
+      item.excerpt = excerpt.replace(
+        regex,
+        `<span class="content-search-text">$&</span>`
+      );
+      return item;
+    });
+    this.renderSearchResultsInChunks(formattedSearchList, token);
+  };
+
+  renderSearchResultsInChunks = (searchList: any[], token: number) => {
+    const chunkSize = 50;
+    let endIndex = Math.min(chunkSize, searchList.length);
+    const renderChunk = () => {
+      if (token !== this.searchToken) {
+        return;
+      }
+      this.props.handleSearchList(searchList.slice(0, endIndex));
+      if (endIndex >= searchList.length) {
+        this.props.handleNavSearchState("done");
+        this.searchChunkTimer = null;
+        return;
+      }
+      endIndex = Math.min(endIndex + chunkSize, searchList.length);
+      this.searchChunkTimer = setTimeout(renderChunk, 0);
+    };
+    renderChunk();
   };
 
   handleCancel = () => {
+    this.cancelPendingSearch();
     if (this.props.isNavSearch) {
       this.props.handleSearchList(null);
       this.props.handleNavSearchState("done");

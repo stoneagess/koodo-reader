@@ -530,7 +530,7 @@ class Header extends React.Component<HeaderProps, HeaderState> {
       );
       await SyncHelper.runTasksWithLimit(
         tasks,
-        99,
+        this.getSyncConcurrencyLimit(),
         ConfigService.getItem("defaultSyncOption")
       );
 
@@ -566,6 +566,21 @@ class Header extends React.Component<HeaderProps, HeaderState> {
 
       return;
     }
+  };
+  getSyncConcurrencyLimit = () => {
+    const service = ConfigService.getItem("defaultSyncOption");
+    if (service === "ftp" || service === "adrive") {
+      return 1;
+    }
+    if (
+      service === "webdav" ||
+      service === "sftp" ||
+      service === "smb" ||
+      service === "s3compatible"
+    ) {
+      return 3;
+    }
+    return 6;
   };
   syncToLocation = async () => {
     let timestamp = new Date().getTime().toString();

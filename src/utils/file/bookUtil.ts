@@ -489,8 +489,11 @@ class BookUtil {
     await this.deleteCacheBook(key);
     await CoverUtil.deleteOfflineCover(key);
   }
-  static async isBookOffline(key: string) {
-    let book: Book = await DatabaseService.getRecord(key, "books");
+  static async isBookOffline(key: string, book?: Book) {
+    book = book || (await DatabaseService.getRecord(key, "books"));
+    if (!book) {
+      return false;
+    }
     return await this.isBookExist(key, book.format.toLowerCase(), book.path);
   }
   static async getLocalBookList() {

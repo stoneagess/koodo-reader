@@ -35,7 +35,10 @@ class BookCardItem extends React.Component<BookCardProps, BookCardState> {
       isCoverExist: await CoverUtil.isCoverExist(this.props.book),
     });
     this.setState({
-      isBookOffline: await BookUtil.isBookOffline(this.props.book.key),
+      isBookOffline: await BookUtil.isBookOffline(
+        this.props.book.key,
+        this.props.book
+      ),
     });
     let filePath = "";
     //open book when app start
@@ -69,7 +72,10 @@ class BookCardItem extends React.Component<BookCardProps, BookCardState> {
         isCoverExist,
       });
       this.setState({
-        isBookOffline: await BookUtil.isBookOffline(nextProps.book.key),
+        isBookOffline: await BookUtil.isBookOffline(
+          nextProps.book.key,
+          nextProps.book
+        ),
       });
     }
   }

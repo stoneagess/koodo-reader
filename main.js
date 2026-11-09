@@ -103,6 +103,24 @@ const getDBConnection = (dbName, storagePath, sqlStatement) => {
     );
     dbConnection[dbName].pragma("journal_mode = WAL");
     dbConnection[dbName].exec(sqlStatement["createTableStatement"][dbName]);
+    if (dbName === "books") {
+      dbConnection[dbName].exec(
+        "CREATE INDEX IF NOT EXISTS idx_books_md5 ON books(md5)"
+      );
+    }
+    if (dbName === "notes") {
+      dbConnection[dbName].exec(
+        "CREATE INDEX IF NOT EXISTS idx_notes_bookKey ON notes(bookKey)"
+      );
+      dbConnection[dbName].exec(
+        "CREATE INDEX IF NOT EXISTS idx_notes_bookKey_key ON notes(bookKey, key)"
+      );
+    }
+    if (dbName === "bookmarks") {
+      dbConnection[dbName].exec(
+        "CREATE INDEX IF NOT EXISTS idx_bookmarks_bookKey ON bookmarks(bookKey)"
+      );
+    }
   }
   return dbConnection[dbName];
 };

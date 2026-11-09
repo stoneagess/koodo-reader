@@ -235,6 +235,31 @@ class DatabaseService {
       return null;
     }
   }
+  static async getRecordsByKeys(
+    keys: string[],
+    dbName: string
+  ): Promise<any[]> {
+    if (keys.length === 0) {
+      return [];
+    }
+    if (isElectron) {
+      let placeholders = keys.map(() => "?").join(",");
+      let records = await window
+        .require("electron")
+        .ipcRenderer.invoke("custom-database-command", {
+          query: `SELECT * FROM ${dbName} WHERE key IN (${placeholders})`,
+          executeType: "all",
+          dbName: dbName,
+          data: keys,
+          storagePath: getStorageLocation(),
+        });
+      return records;
+    } else {
+      let keySet = new Set(keys);
+      let records = await this.getAllRecords(dbName);
+      return records.filter((record) => keySet.has(record.key));
+    }
+  }
   static async getAllRecordKeys(dbName: string): Promise<string[]> {
     if (isElectron) {
       let keys = await window

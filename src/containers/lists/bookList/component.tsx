@@ -33,6 +33,7 @@ class BookList extends React.Component<BookListProps, BookListState> {
   private scrollContainer: React.RefObject<HTMLUListElement>;
   private visibilityChangeHandler: ((event: Event) => void) | null = null;
   private resizeHandler: (() => void) | null = null;
+  private loadBooksToken = 0;
 
   constructor(props: BookListProps) {
     super(props);
@@ -140,21 +141,24 @@ class BookList extends React.Component<BookListProps, BookListState> {
 
   // 从数据库加载完整的书籍数据
   loadFullBooksData = async () => {
+    const token = ++this.loadBooksToken;
     const { books } = this.handleBooks();
     const displayedBooks = books.slice(0, this.state.displayedBooksCount);
 
-    const fullBooksData: Book[] = [];
-    for (let i = 0; i < displayedBooks.length; i++) {
-      const book = await DatabaseService.getRecord(
-        displayedBooks[i].key,
-        "books"
-      );
-      if (book) {
-        fullBooksData.push(book);
-      }
+    const fullBooksData: Book[] = await DatabaseService.getRecordsByKeys(
+      displayedBooks.map((book) => book.key),
+      "books"
+    );
+    const bookMap = new Map(fullBooksData.map((book) => [book.key, book]));
+    const sortedBooks = displayedBooks
+      .map((book) => bookMap.get(book.key))
+      .filter((book) => book) as Book[];
+
+    if (token !== this.loadBooksToken) {
+      return;
     }
 
-    this.setState({ fullBooksData });
+    this.setState({ fullBooksData: sortedBooks });
   };
   handleFinishReading = async () => {
     if (!this.scrollContainer.current) return;
@@ -212,18 +216,19 @@ class BookList extends React.Component<BookListProps, BookListState> {
 
       // 加载新增的书籍数据
       const newBooks = books.slice(displayedBooksCount, newDisplayedBooksCount);
-      const newFullBooksData: Book[] = [];
-      for (let i = 0; i < newBooks.length; i++) {
-        const book = await DatabaseService.getRecord(newBooks[i].key, "books");
-        if (book) {
-          newFullBooksData.push(book);
-        }
-      }
+      const newFullBooksData: Book[] = await DatabaseService.getRecordsByKeys(
+        newBooks.map((book) => book.key),
+        "books"
+      );
+      const bookMap = new Map(newFullBooksData.map((book) => [book.key, book]));
+      const sortedNewBooks = newBooks
+        .map((book) => bookMap.get(book.key))
+        .filter((book) => book) as Book[];
 
       this.setState({
         displayedBooksCount: newDisplayedBooksCount,
         isLoadingMore: false,
-        fullBooksData: [...this.state.fullBooksData, ...newFullBooksData],
+        fullBooksData: [...this.state.fullBooksData, ...sortedNewBooks],
       });
     }, 100);
   };
@@ -285,7 +290,7 @@ class BookList extends React.Component<BookListProps, BookListState> {
       return this.props.viewMode === "list" ? (
         <BookListItem
           {...{
-            key: index,
+            key: item.key,
             book: item,
             isSelected: this.props.selectedBooks.indexOf(item.key) > -1,
           }}
@@ -293,7 +298,7 @@ class BookList extends React.Component<BookListProps, BookListState> {
       ) : this.props.viewMode === "card" ? (
         <BookCardItem
           {...{
-            key: index,
+            key: item.key,
             book: item,
             isSelected: this.props.selectedBooks.indexOf(item.key) > -1,
           }}
@@ -301,7 +306,7 @@ class BookList extends React.Component<BookListProps, BookListState> {
       ) : (
         <BookCoverItem
           {...{
-            key: index,
+            key: item.key,
             book: item,
             isSelected: this.props.selectedBooks.indexOf(item.key) > -1,
           }}

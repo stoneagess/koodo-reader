@@ -57,13 +57,16 @@ class CardList extends React.Component<CardListProps, CardListStates> {
     const adaptiveItemsPerPage =
       screenHeight > 800 ? itemsPerPage + 8 : itemsPerPage;
     let initialCards = sortedCards.slice(0, adaptiveItemsPerPage);
-    let initialDisplayedCards: Note[] = [];
-    for (let i = 0; i < initialCards.length; i++) {
-      let card = await DatabaseService.getRecord(initialCards[i].key, "notes");
-      if (card) {
-        initialDisplayedCards.push(card);
-      }
-    }
+    let initialDisplayedCards: Note[] = await DatabaseService.getRecordsByKeys(
+      initialCards.map((card) => card.key),
+      "notes"
+    );
+    const cardMap = new Map(
+      initialDisplayedCards.map((card) => [card.key, card])
+    );
+    initialDisplayedCards = initialCards
+      .map((card) => cardMap.get(card.key))
+      .filter((card) => card) as Note[];
 
     this.setState({
       displayedCards: initialDisplayedCards,
@@ -89,13 +92,16 @@ class CardList extends React.Component<CardListProps, CardListStates> {
       const startIndex = currentPage * itemsPerPage;
       const endIndex = nextPage * itemsPerPage;
       let newCards = sortedCards.slice(startIndex, endIndex);
-      let newDisplayedCards: Note[] = [];
-      for (let i = 0; i < newCards.length; i++) {
-        let card = await DatabaseService.getRecord(newCards[i].key, "notes");
-        if (card) {
-          newDisplayedCards.push(card);
-        }
-      }
+      let newDisplayedCards: Note[] = await DatabaseService.getRecordsByKeys(
+        newCards.map((card) => card.key),
+        "notes"
+      );
+      const cardMap = new Map(
+        newDisplayedCards.map((card) => [card.key, card])
+      );
+      newDisplayedCards = newCards
+        .map((card) => cardMap.get(card.key))
+        .filter((card) => card) as Note[];
 
       this.setState({
         displayedCards: [...displayedCards, ...newDisplayedCards],
@@ -191,7 +197,7 @@ class CardList extends React.Component<CardListProps, CardListStates> {
         return (
           <li
             className="card-list-item"
-            key={index}
+            key={item.key}
             style={
               this.props.mode === "note" && !this.props.isCollapsed
                 ? { height: "250px" }

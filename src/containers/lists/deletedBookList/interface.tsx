@@ -16,4 +16,6 @@ export interface BookListProps extends RouteComponentProps<any> {
 }
 export interface BookListState {
   fullBooksData: BookModel[];
+  displayedBooksCount: number;
+  isLoading: boolean;
 }
