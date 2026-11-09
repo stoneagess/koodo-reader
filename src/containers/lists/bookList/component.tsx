@@ -233,6 +233,10 @@ class BookList extends React.Component<BookListProps, BookListState> {
 
     this.setState({ isLoadingMore: true });
     this.props.handleLoadMore(true);
+    // Search results are already in memory (no DB query in this mode), so the
+    // 100ms gap between batches only delays the first search. Keep the
+    // original delay for every other mode to avoid changing their behaviour.
+    const batchDelay = this.props.isSearch ? 0 : 100;
     // 异步加载更多书籍数据
     setTimeout(async () => {
       const newDisplayedBooksCount = Math.min(
@@ -268,7 +272,7 @@ class BookList extends React.Component<BookListProps, BookListState> {
           this.fillViewportIfNeeded();
         }
       );
-    }, 100);
+    }, batchDelay);
   };
 
   handleKeyFilter = (items: any[], arr: string[]) => {
