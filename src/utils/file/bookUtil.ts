@@ -145,18 +145,21 @@ class BookUtil {
           data = fs.readFileSync(bookPath);
         } else {
           resolve(false);
+          return;
         }
 
+        if (isArrayBuffer) {
+          // The ArrayBuffer branch never used the Blob/File. For a 10-14MB TXT
+          // this avoids two full in-memory copies on every book open.
+          resolve(new Uint8Array(data).buffer);
+          return;
+        }
         let blobTemp = new Blob([data]);
         let fileTemp = new File([blobTemp], "data", {
           lastModified: new Date().getTime(),
           type: blobTemp.type,
         });
-        if (isArrayBuffer) {
-          resolve(new Uint8Array(data).buffer);
-        } else {
-          resolve(fileTemp);
-        }
+        resolve(fileTemp);
       });
     } else {
       if (ConfigService.getReaderConfig("isUseLocal") === "yes") {
