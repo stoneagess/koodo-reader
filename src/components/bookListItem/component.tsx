@@ -10,6 +10,7 @@ import { isElectron } from "react-device-detect";
 import toast from "react-hot-toast";
 import CoverUtil from "../../utils/file/coverUtil";
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
+import { getStartupFilePath } from "../../utils/common";
 declare var window: any;
 class BookListItem extends React.Component<BookItemProps, BookItemState> {
   constructor(props: BookItemProps) {
@@ -43,8 +44,7 @@ class BookListItem extends React.Component<BookItemProps, BookItemState> {
     let filePath = "";
     //open book when app start
     if (isElectron) {
-      const { ipcRenderer } = window.require("electron");
-      filePath = ipcRenderer.sendSync("check-file-data");
+      filePath = getStartupFilePath();
     }
     if (
       ConfigService.getReaderConfig("isOpenBook") === "yes" &&
@@ -138,21 +138,14 @@ class BookListItem extends React.Component<BookItemProps, BookItemState> {
     const actionProps = { left: this.state.left, top: this.state.top };
 
     let percentage = "0";
-
-    if (
-      ConfigService.getObjectConfig(
-        this.props.book.key,
-        "recordLocation",
-        {}
-      ) &&
-      ConfigService.getObjectConfig(this.props.book.key, "recordLocation", {})
-        .percentage
-    ) {
-      percentage = ConfigService.getObjectConfig(
-        this.props.book.key,
-        "recordLocation",
-        {}
-      ).percentage;
+    // getObjectConfig() parses the whole config object every call; read once.
+    const recordLocation = ConfigService.getObjectConfig(
+      this.props.book.key,
+      "recordLocation",
+      {}
+    );
+    if (recordLocation && recordLocation.percentage) {
+      percentage = recordLocation.percentage;
     }
 
     return (

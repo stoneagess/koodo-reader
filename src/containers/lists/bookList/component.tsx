@@ -15,6 +15,10 @@ import { isElectron } from "react-device-detect";
 import DatabaseService from "../../../utils/storage/databaseService";
 declare var window: any;
 let currentBookMode = "home";
+// On a large display columns x rows can exceed 100 (e.g. 17 x 8 = 136 on a
+// 2560x1400 window). Mounting that many book items in a single commit used to
+// freeze the first paint. Cap each page and load the rest on scroll.
+const MAX_BOOKS_PER_PAGE = 48;
 function getBookCountPerPage() {
   const container = document.querySelector(
     ".book-list-container"
@@ -26,7 +30,7 @@ function getBookCountPerPage() {
   const bookHeight = 201;
   const columns = Math.max(1, Math.floor(containerWidth / bookWidth));
   const rows = Math.max(1, Math.floor(containerHeight / bookHeight)) + 2;
-  return columns * rows;
+  return Math.min(columns * rows, MAX_BOOKS_PER_PAGE);
 }
 
 class BookList extends React.Component<BookListProps, BookListState> {
@@ -49,10 +53,9 @@ class BookList extends React.Component<BookListProps, BookListState> {
       fullBooksData: [], // 存储从数据库加载的完整书籍数据
     };
   }
-  UNSAFE_componentWillMount() {
-    this.props.handleFetchBooks();
-  }
-
+  // Manager already dispatches handleFetchBooks() on mount, and that first
+  // dispatch is what makes <BookList> mount at all. Fetching again here used to
+  // double the database work and trigger a second full-tree re-render.
   async componentDidMount() {
     if (!this.props.books || !this.props.books[0]) {
       return <Redirect to="manager/empty" />;

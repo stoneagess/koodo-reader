@@ -764,12 +764,19 @@ const createMainWin = () => {
     }
   });
   ipcMain.handle("close-database", async (event, config) => {
-    const { SqlStatement } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
-    let { dbName, storagePath } = config;
-    let db = getDBConnection(dbName, storagePath, SqlStatement.sqlStatement);
+    // Closing a connection must never open one: getDBConnection() would run
+    // CREATE TABLE + several CREATE INDEX statements synchronously just to
+    // close it, stalling the main process and every renderer waiting on IPC.
+    let { dbName } = config;
+    let db = dbConnection[dbName];
     delete dbConnection[dbName];
-    db.close();
+    if (db) {
+      try {
+        db.close();
+      } catch (error) {
+        console.error("Failed to close database:", dbName, error);
+      }
+    }
   });
   ipcMain.handle("set-always-on-top", async (event, config) => {
     store.set("isAlwaysOnTop", config.isAlwaysOnTop);

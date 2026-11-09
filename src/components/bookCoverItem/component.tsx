@@ -10,6 +10,7 @@ import BookUtil from "../../utils/file/bookUtil";
 import toast from "react-hot-toast";
 import CoverUtil from "../../utils/file/coverUtil";
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
+import { getStartupFilePath } from "../../utils/common";
 declare var window: any;
 
 class BookCoverItem extends React.Component<BookCoverProps, BookCoverState> {
@@ -45,8 +46,7 @@ class BookCoverItem extends React.Component<BookCoverProps, BookCoverState> {
     let filePath = "";
     // Get file path from electron
     if (isElectron) {
-      const { ipcRenderer } = window.require("electron");
-      filePath = ipcRenderer.sendSync("check-file-data");
+      filePath = getStartupFilePath();
     }
 
     if (
@@ -127,21 +127,14 @@ class BookCoverItem extends React.Component<BookCoverProps, BookCoverState> {
   };
   render() {
     let percentage = "0";
-
-    if (
-      ConfigService.getObjectConfig(
-        this.props.book.key,
-        "recordLocation",
-        {}
-      ) &&
-      ConfigService.getObjectConfig(this.props.book.key, "recordLocation", {})
-        .percentage
-    ) {
-      percentage = ConfigService.getObjectConfig(
-        this.props.book.key,
-        "recordLocation",
-        {}
-      ).percentage;
+    // getObjectConfig() parses the whole config object every call; read once.
+    const recordLocation = ConfigService.getObjectConfig(
+      this.props.book.key,
+      "recordLocation",
+      {}
+    );
+    if (recordLocation && recordLocation.percentage) {
+      percentage = recordLocation.percentage;
     }
 
     var htmlString = this.props.book.description;

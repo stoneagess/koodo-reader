@@ -57,6 +57,7 @@ class Header extends React.Component<HeaderProps, HeaderState> {
     | ((event: any, config: any) => void)
     | null = null;
   private snapshotTimer: NodeJS.Timeout | null = null;
+  private snapshotIdleId: number | null = null;
   constructor(props: HeaderProps) {
     super(props);
 
@@ -72,13 +73,24 @@ class Header extends React.Component<HeaderProps, HeaderState> {
   }
   async componentDidMount() {
     if (isElectron) {
-      this.snapshotTimer = setTimeout(async () => {
+      // Snapshot creation is effectively synchronous (adm-zip compression,
+      // reading every .db, closing every DB connection). Running it 2s after
+      // startup collided with the first paint and with route changes, which
+      // made the whole UI look frozen. Defer it to an idle period instead,
+      // with a hard deadline so a snapshot is still produced.
+      const runSnapshot = async () => {
         try {
           await generateSnapshot();
         } catch (error) {
           console.error("Failed to generate snapshot:", error);
         }
-      }, 2000);
+      };
+      const requestIdle = (window as any).requestIdleCallback;
+      if (typeof requestIdle === "function") {
+        this.snapshotIdleId = requestIdle(runSnapshot, { timeout: 60000 });
+      } else {
+        this.snapshotTimer = setTimeout(runSnapshot, 15000);
+      }
     }
     this.props.handleFetchAuthed();
     this.props.handleFetchDefaultSyncOption();
@@ -170,6 +182,13 @@ class Header extends React.Component<HeaderProps, HeaderState> {
     if (this.snapshotTimer) {
       clearTimeout(this.snapshotTimer);
       this.snapshotTimer = null;
+    }
+    if (
+      this.snapshotIdleId !== null &&
+      typeof (window as any).cancelIdleCallback === "function"
+    ) {
+      (window as any).cancelIdleCallback(this.snapshotIdleId);
+      this.snapshotIdleId = null;
     }
     if (this.timer) {
       clearInterval(this.timer);

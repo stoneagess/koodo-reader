@@ -202,6 +202,21 @@ export const getStorageLocation = () => {
     return ConfigService.getItem("storageLocation");
   }
 };
+
+// "check-file-data" is a synchronous IPC that blocks the renderer process.
+// Every book item used to call it in componentDidMount, so a large first page
+// produced hundreds of blocking round trips. The value is a one-shot startup
+// flag (the main process clears it after the first read), so read it once and
+// reuse the result for the whole window.
+let cachedStartupFilePath: string | null = null;
+export const getStartupFilePath = (): string => {
+  if (!isElectron) return "";
+  if (cachedStartupFilePath === null) {
+    const { ipcRenderer } = window.require("electron");
+    cachedStartupFilePath = ipcRenderer.sendSync("check-file-data") || "";
+  }
+  return cachedStartupFilePath || "";
+};
 export const getAllVoices = (pluginList: Plugin[]) => {
   let voiceList: any[] = [];
   for (

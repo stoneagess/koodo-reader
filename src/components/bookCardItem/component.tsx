@@ -8,6 +8,7 @@ import EmptyCover from "../emptyCover";
 import BookUtil from "../../utils/file/bookUtil";
 import CoverUtil from "../../utils/file/coverUtil";
 import { ConfigService } from "../../assets/lib/kookit-extra-browser.min";
+import { getStartupFilePath } from "../../utils/common";
 
 declare var window: any;
 
@@ -43,8 +44,7 @@ class BookCardItem extends React.Component<BookCardProps, BookCardState> {
     let filePath = "";
     //open book when app start
     if (isElectron) {
-      const { ipcRenderer } = window.require("electron");
-      filePath = ipcRenderer.sendSync("check-file-data");
+      filePath = getStartupFilePath();
     }
 
     if (
@@ -126,20 +126,14 @@ class BookCardItem extends React.Component<BookCardProps, BookCardState> {
   };
   render() {
     let percentage = "0";
-    if (
-      ConfigService.getObjectConfig(
-        this.props.book.key,
-        "recordLocation",
-        {}
-      ) &&
-      ConfigService.getObjectConfig(this.props.book.key, "recordLocation", {})
-        .percentage
-    ) {
-      percentage = ConfigService.getObjectConfig(
-        this.props.book.key,
-        "recordLocation",
-        {}
-      ).percentage;
+    // getObjectConfig() parses the whole config object every call; read once.
+    const recordLocation = ConfigService.getObjectConfig(
+      this.props.book.key,
+      "recordLocation",
+      {}
+    );
+    if (recordLocation && recordLocation.percentage) {
+      percentage = recordLocation.percentage;
     }
 
     const actionProps = { left: this.state.left, top: this.state.top };
