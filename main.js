@@ -18,6 +18,23 @@ const log = require("electron-log/main");
 const os = require("os");
 const store = new Store();
 const fs = require("fs");
+// kookit-extra.min.mjs pulls in the cloud SDKs; evaluating it the first time
+// costs ~1.8s (measured in Node; 0.07ms once cached). Six IPC handlers used
+// to await import() it individually, so whichever handler ran first paid that
+// cost -- often the first search after a restart. Start loading it at process
+// startup and share one promise across all handlers.
+const kookitExtraLoadStartedAt = Date.now();
+const kookitExtraPromise = import("./src/assets/lib/kookit-extra.min.mjs").then(
+  (mod) => {
+    console.log(
+      `[perf] kookit-extra ESM ready in ${
+        Date.now() - kookitExtraLoadStartedAt
+      }ms`
+    );
+    return mod;
+  }
+);
+const getKookitExtra = () => kookitExtraPromise;
 const configDir = app.getPath("userData");
 const dirPath = path.join(configDir, "uploads");
 const packageJson = require("./package.json");
@@ -128,7 +145,7 @@ const getDBConnection = (dbName, storagePath, sqlStatement) => {
 const getSyncUtil = async (config, isUseCache = true) => {
   if (!isUseCache || !syncUtilCache[config.service]) {
     const { SyncUtil } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
+      await getKookitExtra();
     syncUtilCache[config.service] = new SyncUtil(
       config.service,
       config
@@ -142,7 +159,7 @@ const removeSyncUtil = (config) => {
 const getPickerUtil = async (config, isUseCache = true) => {
   if (!isUseCache || !pickerUtilCache[config.service]) {
     const { SyncUtil } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
+      await getKookitExtra();
     pickerUtilCache[config.service] = new SyncUtil(
       config.service,
       config
@@ -576,7 +593,7 @@ const createMainWin = () => {
   });
   ipcMain.handle("encrypt-data", async (event, config) => {
     const { TokenService } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
+      await getKookitExtra();
     let fingerprint = await TokenService.getFingerprint();
     let encrypted = encrypt(config.token, fingerprint);
     store.set("encryptedToken", encrypted);
@@ -586,7 +603,7 @@ const createMainWin = () => {
     let encrypted = store.get("encryptedToken");
     if (!encrypted) return "";
     const { TokenService } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
+      await getKookitExtra();
     let fingerprint = await TokenService.getFingerprint();
     let decrypted = decrypt(encrypted, fingerprint);
     if (decrypted.startsWith("{") && decrypted.endsWith("}")) {
@@ -675,7 +692,7 @@ const createMainWin = () => {
   });
   ipcMain.handle("custom-database-command", async (event, config) => {
     const { SqlStatement } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
+      await getKookitExtra();
     let { query, storagePath, data, dbName, executeType } = config;
     let db = getDBConnection(dbName, storagePath, SqlStatement.sqlStatement);
     const row = db.prepare(query);
@@ -689,7 +706,7 @@ const createMainWin = () => {
   });
   ipcMain.handle("database-command", async (event, config) => {
     const { SqlStatement } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
+      await getKookitExtra();
     let { statement, statementType, executeType, dbName, data, storagePath } =
       config;
 
