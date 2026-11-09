@@ -136,6 +136,14 @@ class SearchBox extends React.Component<SearchBoxProps, SearchBoxState> {
     // 濡傛灉鏈夋浛鎹㈣鍒欙紝涔熸悳绱㈠師濮嬭瘝
     if (replaceRules.length > 0) {
       const originalTerms = ReplaceUtil.reverseSearch(q, replaceRules);
+      // Equivalent to the old some() check (cfi match OR chapter+excerpt
+      // match), but O(n) instead of O(n^2) for high-frequency keywords.
+      const seenCfi = new Set<any>();
+      const seenPosition = new Set<string>();
+      for (const existing of searchList) {
+        seenCfi.add(existing.cfi);
+        seenPosition.add(`${existing.chapterDocIndex}|${existing.excerpt}`);
+      }
       for (const originalTerm of originalTerms) {
         if (originalTerm && originalTerm !== q) {
           const additionalResults =
@@ -143,15 +151,11 @@ class SearchBox extends React.Component<SearchBoxProps, SearchBoxState> {
           if (token !== this.searchToken) {
             return;
           }
-          // 鍚堝苟缁撴灉锛岄伩鍏嶉噸澶?
           for (const result of additionalResults) {
-            const isDuplicate = searchList.some(
-              (existing: any) => 
-                existing.cfi === result.cfi || 
-                (existing.chapterDocIndex === result.chapterDocIndex && 
-                 existing.excerpt === result.excerpt)
-            );
-            if (!isDuplicate) {
+            const positionKey = `${result.chapterDocIndex}|${result.excerpt}`;
+            if (!seenCfi.has(result.cfi) && !seenPosition.has(positionKey)) {
+              seenCfi.add(result.cfi);
+              seenPosition.add(positionKey);
               searchList.push(result);
             }
           }
@@ -160,48 +164,54 @@ class SearchBox extends React.Component<SearchBoxProps, SearchBoxState> {
     }
 
     this.props.handleNavSearchState("pending");
-    
-    // Sort search results by book order (chapter index, then text position)
+
+    // Parse each CFI once instead of twice per comparison (the old comparator
+    // ran JSON.parse for both sides on every compare => O(n log n) parses).
+    const parsedCfi = new Map<any, any>();
+    const getParsedCfi = (item: any) => {
+      if (parsedCfi.has(item)) {
+        return parsedCfi.get(item);
+      }
+      let value = null;
+      try {
+        value = JSON.parse(item.cfi);
+      } catch (e) {
+        // Keep original order when CFI cannot be parsed.
+      }
+      parsedCfi.set(item, value);
+      return value;
+    };
+
     searchList.sort((a: any, b: any) => {
-      // First, sort by chapter index
       const chapterDiff = (a.chapterDocIndex || 0) - (b.chapterDocIndex || 0);
       if (chapterDiff !== 0) {
         return chapterDiff;
       }
-      
-      // If same chapter, try to sort by text position in excerpt
-      // Parse CFI to get more precise ordering if available
-      try {
-        const cfiA = JSON.parse(a.cfi);
-        const cfiB = JSON.parse(b.cfi);
-        
-        // If both have percentage, use that for ordering within chapter
+      const cfiA = getParsedCfi(a);
+      const cfiB = getParsedCfi(b);
+      if (cfiA && cfiB) {
         if (cfiA.percentage !== undefined && cfiB.percentage !== undefined) {
           return cfiA.percentage - cfiB.percentage;
         }
-        
-        // If both have count, use that
         if (cfiA.count !== undefined && cfiB.count !== undefined) {
           return cfiA.count - cfiB.count;
         }
-      } catch (e) {
-        // If CFI parsing fails, keep original order
       }
-      
       return 0;
     });
-    
+
+    // The highlight regex is identical for every result; build it once.
+    const highlightRegex = new RegExp(
+      q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      "gi"
+    );
     const formattedSearchList = searchList.map((item: any) => {
-      const regex = new RegExp(
-        q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-        "gi"
-      );
       let excerpt = item.excerpt;
       if (replaceRules.length > 0) {
         excerpt = ReplaceUtil.applyRulesToSearchResult(excerpt, replaceRules);
       }
       item.excerpt = excerpt.replace(
-        regex,
+        highlightRegex,
         `<span class="content-search-text">$&</span>`
       );
       return item;
