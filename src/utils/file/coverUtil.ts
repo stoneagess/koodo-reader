@@ -1,6 +1,7 @@
 import { isElectron } from "react-device-detect";
 import BookModel from "../../models/Book";
 import { getStorageLocation } from "../common";
+import { existsAsync } from "./fsSafe";
 import { Buffer } from "buffer";
 import SyncService from "../storage/syncService";
 import DatabaseService from "../storage/databaseService";
@@ -61,7 +62,7 @@ class CoverUtil {
         return book.cover;
       }
       const imageFilePath = path.join(directoryPath, imageFiles[0]);
-      if (!fs.existsSync(imageFilePath)) {
+      if (!(await existsAsync(imageFilePath))) {
         return book.cover;
       }
       // let buffer = fs.readFileSync(imageFilePath);
@@ -404,7 +405,7 @@ class CoverUtil {
       ) {
         return this.localCoverListCache.list;
       }
-      if (!fs.existsSync(directoryPath)) {
+      if (!(await existsAsync(directoryPath))) {
         return [];
       }
       const files = fs.readdirSync(directoryPath);

@@ -5,6 +5,7 @@ import { MoreActionProps, MoreActionState } from "./interface";
 import { saveAs } from "file-saver";
 import toast from "react-hot-toast";
 import BookUtil from "../../../utils/file/bookUtil";
+import { existsAsync } from "../../../utils/file/fsSafe";
 import {
   exportDictionaryHistory,
   exportHighlights,
@@ -222,7 +223,7 @@ class ActionDialog extends React.Component<MoreActionProps, MoreActionState> {
                       "." +
                       this.props.currentBook.format.toLowerCase()
                   );
-                if (!fs.existsSync(bookPath)) {
+                if (!(await existsAsync(bookPath))) {
                   toast.error(this.props.t("File not found"));
                   return;
                 }

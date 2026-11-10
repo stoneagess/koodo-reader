@@ -15,6 +15,7 @@ import Book from "../../models/Book";
 import i18n from "../../i18n";
 import { getCloudConfig } from "./common";
 import CoverUtil from "./coverUtil";
+import { existsAsync } from "./fsSafe";
 import { LocalFileManager } from "./localFile";
 declare var window: any;
 const openingBookKeys: { [key: string]: boolean } = {};
@@ -84,42 +85,47 @@ class BookUtil {
     }
   }
   static isBookExist(key: string, format: string, bookPath: string) {
-    return new Promise<boolean>((resolve) => {
-      if (isElectron) {
-        var fs = window.require("fs");
-        var path = window.require("path");
-        let _bookPath = path.join(
-          getStorageLocation() || "",
-          `book`,
-          key + "." + format
-        );
+    if (isElectron) {
+      var path = window.require("path");
+      let _bookPath = path.join(
+        getStorageLocation() || "",
+        `book`,
+        key + "." + format
+      );
 
-        if (key.startsWith("cache")) {
-          resolve(fs.existsSync(_bookPath));
-        } else if (
-          (bookPath && fs.existsSync(bookPath)) ||
-          fs.existsSync(_bookPath)
-        ) {
-          resolve(true);
-        } else {
-          resolve(false);
+      if (key.startsWith("cache")) {
+        return existsAsync(_bookPath);
+      }
+      // Check the app's own copy first. It lives in the local data folder, so
+      // this is a fast hit for every downloaded book and, more importantly, it
+      // short-circuits before touching `bookPath`, which may point at a removed
+      // USB disk or an unreachable network share (a blocking existsSync() there
+      // used to freeze the UI for ~20s).
+      return existsAsync(_bookPath).then((localExists) => {
+        if (localExists) {
+          return true;
         }
+        if (bookPath) {
+          return existsAsync(bookPath);
+        }
+        return false;
+      });
+    }
+    return new Promise<boolean>((resolve) => {
+      if (ConfigService.getReaderConfig("isUseLocal") === "yes") {
+        LocalFileManager.fileExists(key + "." + format, "book").then(
+          (exists) => {
+            resolve(exists);
+          }
+        );
       } else {
-        if (ConfigService.getReaderConfig("isUseLocal") === "yes") {
-          LocalFileManager.fileExists(key + "." + format, "book").then(
-            (exists) => {
-              resolve(exists);
-            }
-          );
-        } else {
-          localforage.getItem(key).then((result) => {
-            if (result) {
-              resolve(true);
-            } else {
-              resolve(false);
-            }
-          });
-        }
+        localforage.getItem(key).then((result) => {
+          if (result) {
+            resolve(true);
+          } else {
+            resolve(false);
+          }
+        });
       }
     });
   }
@@ -130,7 +136,9 @@ class BookUtil {
     bookPath: string
   ) {
     if (isElectron) {
-      return new Promise<File | ArrayBuffer | boolean>((resolve) => {
+      // Existence checks must not block the renderer: `bookPath` may sit on a
+      // disconnected drive, where a synchronous check stalls for ~20s.
+      return (async (): Promise<File | ArrayBuffer | boolean> => {
         var fs = window.require("fs");
         var path = window.require("path");
         let _bookPath = path.join(
@@ -139,28 +147,25 @@ class BookUtil {
           key + "." + format
         );
         var data;
-        if (fs.existsSync(_bookPath)) {
-          data = fs.readFileSync(_bookPath);
-        } else if (bookPath && fs.existsSync(bookPath)) {
-          data = fs.readFileSync(bookPath);
+        if (await existsAsync(_bookPath)) {
+          data = await fs.promises.readFile(_bookPath);
+        } else if (bookPath && (await existsAsync(bookPath))) {
+          data = await fs.promises.readFile(bookPath);
         } else {
-          resolve(false);
-          return;
+          return false;
         }
 
         if (isArrayBuffer) {
           // The ArrayBuffer branch never used the Blob/File. For a 10-14MB TXT
           // this avoids two full in-memory copies on every book open.
-          resolve(new Uint8Array(data).buffer);
-          return;
+          return new Uint8Array(data).buffer;
         }
         let blobTemp = new Blob([data]);
-        let fileTemp = new File([blobTemp], "data", {
+        return new File([blobTemp], "data", {
           lastModified: new Date().getTime(),
           type: blobTemp.type,
         });
-        resolve(fileTemp);
-      });
+      })();
     } else {
       if (ConfigService.getReaderConfig("isUseLocal") === "yes") {
         return LocalFileManager.readFile(

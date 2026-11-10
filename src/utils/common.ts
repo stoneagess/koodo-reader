@@ -10,6 +10,7 @@ import {
 } from "../assets/lib/kookit-extra-browser.min";
 import Book from "../models/Book";
 import BookUtil from "./file/bookUtil";
+import { existsAsync } from "./file/fsSafe";
 import * as Kookit from "../assets/lib/kookit.min";
 import DatabaseService from "./storage/databaseService";
 import packageJson from "../../package.json";
@@ -648,7 +649,7 @@ export const checkMissingBook = async () => {
         recursive: true,
       });
     }
-    if (book.path && fs.existsSync(book.path)) {
+    if (book.path && (await existsAsync(book.path))) {
       fs.copyFileSync(book.path, expectedPath);
     }
   }
