@@ -44,6 +44,7 @@ import { driveList } from "../../constants/driveList";
 import SupportDialog from "../../components/dialogs/supportDialog";
 import SyncService from "../../utils/storage/syncService";
 import { LocalFileManager } from "../../utils/file/localFile";
+import { retrySuspended } from "../../utils/file/fsSafe";
 import packageJson from "../../../package.json";
 import { getTempToken, updateUserConfig } from "../../utils/request/user";
 declare var window: any;
@@ -52,6 +53,7 @@ class Header extends React.Component<HeaderProps, HeaderState> {
   timer: any;
   private isSyncing: boolean = false;
   private resizeHandler: (() => void) | null = null;
+  private focusHandler: (() => void) | null = null;
   private visibilityChangeHandler: ((event: Event) => void) | null = null;
   private readingFinishedHandler:
     | ((event: any, config: any) => void)
@@ -166,6 +168,13 @@ class Header extends React.Component<HeaderProps, HeaderState> {
       this.setState({ width: document.body.clientWidth });
     };
     window.addEventListener("resize", this.resizeHandler);
+    // Coming back to the window is the moment a removed disk has most likely
+    // been plugged in again: drop the "unreachable volume" memory so books on
+    // it are checkable again (no-op when nothing was suspended).
+    this.focusHandler = () => {
+      retrySuspended();
+    };
+    window.addEventListener("focus", this.focusHandler);
     this.props.handleCloudSyncFunc(this.handleCloudSync);
     this.visibilityChangeHandler = async (event) => {
       if (
@@ -190,6 +199,10 @@ class Header extends React.Component<HeaderProps, HeaderState> {
     if (this.resizeHandler) {
       window.removeEventListener("resize", this.resizeHandler);
       this.resizeHandler = null;
+    }
+    if (this.focusHandler) {
+      window.removeEventListener("focus", this.focusHandler);
+      this.focusHandler = null;
     }
     if (this.visibilityChangeHandler) {
       document.removeEventListener(
