@@ -555,6 +555,11 @@ class Viewer extends React.Component<ViewerProps, ViewerState> {
       this.props.currentBook.format === "TXT" &&
       rendition.format !== "CACHE"
     ) {
+      // The TXT parser now builds every section (including chapterless books)
+      // in one bounded pass, so the delayed full-book reparse is unnecessary.
+      if (rendition.book && rendition.book.__txtFull === true) {
+        return;
+      }
       if (
         flattenChapters.length === 1 &&
         flattenChapters[0].label === "Title"
