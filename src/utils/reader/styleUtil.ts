@@ -12,12 +12,16 @@ class styleUtil {
     if (!doc.head) {
       return;
     }
-    //get style with id of default-style
+    // addDefaultCss() runs on every page turn. Rewriting an unchanged style
+    // sheet forces a style recalculation in the iframe, so only write when the
+    // generated CSS actually differs.
     let styleElement = doc.getElementById("default-style");
+    const css = this.getDefaultCss(bookKey);
     if (styleElement) {
-      styleElement.textContent = this.getDefaultCss(bookKey);
+      if (styleElement.textContent !== css) {
+        styleElement.textContent = css;
+      }
     } else {
-      let css = this.getDefaultCss(bookKey);
       let style = doc.createElement("style");
       style.id = "default-style";
       style.textContent = css;

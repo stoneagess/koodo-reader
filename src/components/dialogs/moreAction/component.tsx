@@ -6,6 +6,7 @@ import { useAppStore } from "../../../store/useAppStore";
 import { saveAs } from "file-saver";
 import toast from "react-hot-toast";
 import BookUtil from "../../../utils/file/bookUtil";
+import { existsAsync } from "../../../utils/file/fsSafe";
 import CoverUtil from "../../../utils/file/coverUtil";
 import {
   exportBookPackage,
@@ -478,7 +479,6 @@ const MoreAction = (
               className="action-dialog-edit"
               style={{ paddingLeft: "0px" }}
               onClick={async () => {
-                const fs = window.electronAPI.fs;
                 const path = window.electronAPI.path;
                 const localBookPath = currentBook.path;
 
@@ -489,26 +489,16 @@ const MoreAction = (
                     "." +
                     currentBook.format.toLowerCase()
                 );
-                if (
-                  !fs.existsSync(localBookPath) &&
-                  !fs.existsSync(libraryBookPath)
-                ) {
+                const localExists = !!localBookPath && (await existsAsync(localBookPath));
+                if (!localExists && !(await existsAsync(libraryBookPath))) {
                   toast.error(t("No path found for this book"));
                   return;
                 }
-                if (fs.existsSync(localBookPath)) {
-                  const ipcRenderer = window.electronAPI;
-                  ipcRenderer.invoke("open-explorer-folder", {
-                    path: localBookPath,
-                    isFolder: false,
-                  });
-                } else {
-                  const ipcRenderer = window.electronAPI;
-                  ipcRenderer.invoke("open-explorer-folder", {
-                    path: libraryBookPath,
-                    isFolder: false,
-                  });
-                }
+                const ipcRenderer = window.electronAPI;
+                ipcRenderer.invoke("open-explorer-folder", {
+                  path: localExists ? localBookPath : libraryBookPath,
+                  isFolder: false,
+                });
               }}
             >
               <p className="action-name">

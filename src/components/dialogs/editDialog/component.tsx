@@ -1,4 +1,5 @@
 import { useLatest } from "../../../utils/hooks/useLatest";
+import { existsAsync } from "../../../utils/file/fsSafe";
 import { useTranslation } from "react-i18next";
 import React, { useEffect, useRef, useState } from "react";
 import "./editDialog.css";
@@ -499,12 +500,11 @@ const EditDialog = () => {
               <div style={{ display: "flex", gap: "6px" }}>
                 <span
                   className="change-location-button"
-                  onClick={() => {
+                  onClick={async () => {
                     const ipcRenderer = window.electronAPI;
-                    const fs = window.electronAPI.fs;
                     if (
                       !state.bookPath ||
-                      !fs.existsSync(state.bookPath)
+                      !(await existsAsync(state.bookPath))
                     ) {
                       toast.error(t("Book not exists"));
                       return;

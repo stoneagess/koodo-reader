@@ -9,6 +9,7 @@ import JSZip from "jszip";
 import * as Kookit from "../../assets/lib/kookit.min";
 import { isElectron } from "react-device-detect";
 import BookUtil from "../../utils/file/bookUtil";
+import { existsAsync } from "../../utils/file/fsSafe";
 import toast from "react-hot-toast";
 import DOMPurify from "dompurify";
 import {
@@ -272,8 +273,7 @@ const ImportLocal = (props: ImportLocalProps) => {
       const isPreventAdd =
         !isConverted && ConfigService.getReaderConfig("isPreventAdd") === "yes";
       if (isElectron && isImportPath) {
-        const fs = window.electronAPI.fs;
-        if (!book.path || !fs.existsSync(book.path)) {
+        if (!book.path || !(await existsAsync(book.path))) {
           isImportPath = false;
         }
       }
@@ -453,11 +453,10 @@ const ImportLocal = (props: ImportLocalProps) => {
         // 1. file.path - real disk path for drag & drop / dialog import,
         //    but a virtual cloud path for cloud import;
         // 2. clickFilePath - path captured when opening a book by click.
-        const fs = isElectron ? window.electronAPI.fs : null;
         const candidates = [file.path, clickFilePath];
         let sourcePath = "";
         for (const candidate of candidates) {
-          if (isElectron && candidate && fs.existsSync(candidate)) {
+          if (isElectron && candidate && (await existsAsync(candidate))) {
             sourcePath = candidate;
             break;
           }

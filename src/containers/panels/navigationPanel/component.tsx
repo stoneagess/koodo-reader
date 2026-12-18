@@ -3,6 +3,7 @@ import "./navigationPanel.css";
 import { isReadingRawPDF, sanitizeUnsafeHtml } from "../../../utils/common";
 import ContentList from "../../lists/contentList";
 import BookNavList from "../../lists/navList";
+import ReplaceList from "../../lists/replaceList";
 import { Trans } from "react-i18next";
 import SearchBox from "../../../components/searchBox";
 import Parser from "html-react-parser";
@@ -469,12 +470,23 @@ const NavigationPanel = (props: NavigationPanelProps) => {
               >
                 <Trans>Highlight</Trans>
               </span>
+              <span
+                className="book-bookmark-title"
+                style={state.currentTab === "replace" ? {} : { opacity: 0.5 }}
+                onClick={() => {
+                  handleChangeTab("replace");
+                }}
+              >
+                <Trans>Replace</Trans>
+              </span>
             </div>
           </div>
           <div className="navigation-body-parent">
             <div className="navigation-body">
               {state.currentTab === "contents" ? (
                 <ContentList />
+              ) : state.currentTab === "replace" ? (
+                <ReplaceList />
               ) : (
                 <BookNavList {...({ currentTab: state.currentTab } as any)} />
               )}

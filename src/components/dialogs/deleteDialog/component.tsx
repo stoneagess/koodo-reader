@@ -6,6 +6,7 @@ import "../addDialog/addDialog.css";
 import { Trans } from "react-i18next";
 import { useAppStore } from "../../../store/useAppStore";
 import BookUtil from "../../../utils/file/bookUtil";
+import { existsAsync } from "../../../utils/file/fsSafe";
 import toast from "react-hot-toast";
 import CoverUtil from "../../../utils/file/coverUtil";
 import DatabaseService from "../../../utils/storage/databaseService";
@@ -141,7 +142,9 @@ const DeleteDialog = (props: DeleteDialogProps) => {
         if (fullBook) {
           const fs = window.electronAPI.fs;
           let bookPath = fullBook.path;
-          if (fs.existsSync(bookPath)) {
+          // Original import paths may live on a disconnected drive/share;
+          // a sync existsSync() here would freeze the renderer.
+          if (bookPath && (await existsAsync(bookPath))) {
             fs.unlinkSync(bookPath);
           }
         }

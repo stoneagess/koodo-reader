@@ -8,6 +8,10 @@ import StyleUtil from "../../utils/reader/styleUtil";
 import "./index.css";
 import { htmlMouseEvent } from "../../utils/reader/mouseEvent";
 import {
+  applyReplaceRulesToDocs,
+  loadReplaceRulesForBook,
+} from "../../utils/reader/replaceUtil";
+import {
   setupOverlayTurn,
   teardownOverlayTurn,
 } from "../../utils/reader/overlayTurn";
@@ -740,6 +744,23 @@ const Viewer = (props: ViewerProps) => {
         StyleUtil.addDefaultCss(propsRef.current.currentBook.key);
         await StyleUtil.applyReaderFonts(rendition);
       }
+      try {
+        const bookKey = propsRef.current.currentBook.key;
+        const replaceRules = await loadReplaceRulesForBook(bookKey);
+        // The DB read above is async: make sure the book has not changed in
+        // the meantime before touching the current documents.
+        if (
+          replaceRules.length > 0 &&
+          propsRef.current.currentBook.key === bookKey
+        ) {
+          applyReplaceRulesToDocs(
+            getIframeDoc(propsRef.current.currentBook),
+            replaceRules
+          );
+        }
+      } catch (error) {
+        console.error("Failed to apply replace rules:", error);
+      }
       // rendition.tranformText();
       handleBindGesture();
       await handleHighlight(rendition);
@@ -757,6 +778,11 @@ const Viewer = (props: ViewerProps) => {
       propsRef.current.currentBook.format === "TXT" &&
       rendition.format !== "CACHE"
     ) {
+      // The TXT parser now builds every section (including chapterless books)
+      // in one bounded pass, so the delayed full-book reparse is unnecessary.
+      if (rendition.book && rendition.book.__txtFull === true) {
+        return;
+      }
       if (
         flattenChapters.length > 0 &&
         flattenChapters[0].label === "Chapter 0"

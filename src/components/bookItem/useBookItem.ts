@@ -72,7 +72,7 @@ export function useBookItem(props: BookItemSharedProps) {
       let [newCover, newIsCoverExist, newIsBookOffline] = await Promise.all([
         CoverUtil.getCover(book),
         CoverUtil.isCoverExist(book),
-        BookUtil.isBookOffline(book.key),
+        BookUtil.isBookOffline(book.key, book),
       ]);
       if (
         newCover &&
@@ -118,7 +118,7 @@ export function useBookItem(props: BookItemSharedProps) {
       ) {
         newCover = newCover + "?t=" + Date.now();
       }
-      const newIsBookOffline = await BookUtil.isBookOffline(book.key);
+      const newIsBookOffline = await BookUtil.isBookOffline(book.key, book);
       if (!cancelled) {
         setIsFavorite(
           ConfigService.getAllListConfig("favoriteBooks").indexOf(book.key) > -1

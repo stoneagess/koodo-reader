@@ -24,6 +24,27 @@ const os = require("os");
 const store = new Store();
 const fs = require("fs");
 const fsExtra = require("fs-extra");
+// DB IPC handlers only need SqlStatement. sqlStatement.node.js is a generated,
+// dependency-free copy of that object; importing kookit-extra.min.mjs here
+// would pull in the cloud SDK graph (~1.2s synchronous) on the first DB call.
+const { SqlStatement } = require("./src/assets/lib/sqlStatement.node.js");
+// Cloud-sync / picker handlers still need the Node ESM bundle. Load it lazily
+// on first use with a shared promise so the cost is paid at most once.
+let kookitExtraPromise = null;
+const getKookitExtra = () => {
+  if (!kookitExtraPromise) {
+    const startedAt = Date.now();
+    kookitExtraPromise = import("./src/assets/lib/kookit-extra.min.mjs").then(
+      (mod) => {
+        console.log(
+          `[perf] kookit-extra ESM ready in ${Date.now() - startedAt}ms`
+        );
+        return mod;
+      }
+    );
+  }
+  return kookitExtraPromise;
+};
 const nodeCrypto = require("crypto");
 const yauzl = require("yauzl");
 const tarStream = require("tar-stream"); 
@@ -458,6 +479,24 @@ const getDBConnection = (dbName, storagePath, sqlStatement) => {
     );
     dbConnection[dbName].pragma("journal_mode = WAL");
     dbConnection[dbName].exec(sqlStatement["createTableStatement"][dbName]);
+    if (dbName === "books") {
+      dbConnection[dbName].exec(
+        "CREATE INDEX IF NOT EXISTS idx_books_md5 ON books(md5)"
+      );
+    }
+    if (dbName === "notes") {
+      dbConnection[dbName].exec(
+        "CREATE INDEX IF NOT EXISTS idx_notes_bookKey ON notes(bookKey)"
+      );
+      dbConnection[dbName].exec(
+        "CREATE INDEX IF NOT EXISTS idx_notes_bookKey_key ON notes(bookKey, key)"
+      );
+    }
+    if (dbName === "bookmarks") {
+      dbConnection[dbName].exec(
+        "CREATE INDEX IF NOT EXISTS idx_bookmarks_bookKey ON bookmarks(bookKey)"
+      );
+    }
     if (sqlStatement["migrateStatement"][dbName]) {
       let sqlList = sqlStatement["migrateStatement"][dbName];
       for (let sql of sqlList) {
@@ -471,7 +510,7 @@ const getDBConnection = (dbName, storagePath, sqlStatement) => {
 };
 const getSyncUtil = async (config, isUseCache = true) => {
   if (!isUseCache || !syncUtilCache[config.service]) {
-    const { SyncUtil } = await import("./src/assets/lib/kookit-extra.min.mjs");
+    const { SyncUtil } = await getKookitExtra();
     syncUtilCache[config.service] = new SyncUtil(config.service, config);
   }
   return syncUtilCache[config.service];
@@ -484,7 +523,7 @@ const removeSyncUtil = (config) => {
 };
 const getPickerUtil = async (config, isUseCache = true) => {
   if (!isUseCache || !pickerUtilCache[config.service]) {
-    const { SyncUtil } = await import("./src/assets/lib/kookit-extra.min.mjs");
+    const { SyncUtil } = await getKookitExtra();
     pickerUtilCache[config.service] = new SyncUtil(config.service, config);
   }
   return pickerUtilCache[config.service];
@@ -703,6 +742,15 @@ const createMainWin = () => {
       }
     }
     mainWin = null;
+    // Closing the main window must end the app. Reader / dict / trans / link /
+    // chat windows are independent (no parent), so at least one of them may
+    // survive; window-all-closed then never fires and the whole process tree
+    // stays in the background. app.quit() destroys them all and still runs
+    // their close handlers (window bounds, reading-finished).
+    if (!isQuitting) {
+      isQuitting = true;
+      app.quit();
+    }
   });
   const syncMainViewBounds = () => {
     if (mainView) {
@@ -803,6 +851,86 @@ const createMainWin = () => {
         throw new Error(`Unsupported file operation: ${operation}`);
     }
   };
+  const runFileCommandAsync = async (args) => {
+    if (!args || typeof args.operation !== "string") {
+      throw new TypeError("Invalid file operation");
+    }
+    const operation = args.operation;
+    const filePath = args.path === undefined ? undefined : args.path;
+    const options = args.options || {};
+    switch (operation) {
+      case "exists":
+        try {
+          await fs.promises.access(filePath);
+          return true;
+        } catch (error) {
+          return false;
+        }
+      case "mkdir":
+        return fs.promises.mkdir(filePath, options);
+      case "read":
+        return fs.promises.readFile(
+          filePath,
+          args.options === undefined ? undefined : args.options
+        );
+      case "write":
+        await fs.promises.writeFile(
+          filePath,
+          normalizeFileData(args.data),
+          options
+        );
+        return undefined;
+      case "append":
+        await fs.promises.appendFile(
+          filePath,
+          normalizeFileData(args.data),
+          options
+        );
+        return undefined;
+      case "readdir": {
+        if (options.withFileTypes) {
+          const entries = await fs.promises.readdir(filePath, {
+            withFileTypes: true,
+          });
+          return entries.map((entry) => ({
+            name: entry.name,
+            isFile: entry.isFile(),
+            isDirectory: entry.isDirectory(),
+          }));
+        }
+        return fs.promises.readdir(filePath, options);
+      }
+      case "stat": {
+        const stat = await fs.promises.stat(filePath);
+        return {
+          size: stat.size,
+          mtimeMs: stat.mtimeMs,
+          isFile: stat.isFile(),
+          isDirectory: stat.isDirectory(),
+        };
+      }
+      case "unlink":
+        await fs.promises.unlink(filePath);
+        return undefined;
+      case "copyFile":
+        await fs.promises.copyFile(args.source, args.destination);
+        return undefined;
+      case "rename":
+        await fs.promises.rename(args.source, args.destination);
+        return undefined;
+      case "rm":
+        await fs.promises.rm(filePath, options);
+        return undefined;
+      case "emptyDir":
+        await fsExtra.emptyDir(filePath);
+        return undefined;
+      case "copy":
+        await fsExtra.copy(args.source, args.destination);
+        return undefined;
+      default:
+        throw new Error(`Unsupported file operation: ${operation}`);
+    }
+  };
   ipcMain.on("file-command-sync", (event, args) => {
     try {
       event.returnValue = { ok: true, value: runFileCommand(args) };
@@ -817,7 +945,12 @@ const createMainWin = () => {
       };
     }
   });
-  ipcMain.handle("file-command", async (event, args) => runFileCommand(args));
+  // Async file IPC must never run synchronous fs on the main thread: a stat
+  // on a removed USB disk / unreachable share would otherwise freeze the
+  // entire app (including DevTools and all other windows) for ~20s.
+  ipcMain.handle("file-command", async (event, args) =>
+    runFileCommandAsync(args)
+  );
   ipcMain.on("node-command-sync", (event, args) => {
     try {
       if (!args || typeof args.operation !== "string") {
@@ -1662,8 +1795,7 @@ const createMainWin = () => {
     }
   });
   ipcMain.handle("custom-database-command", async (event, config) => {
-    const { SqlStatement } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
+    // SqlStatement is the static zero-dependency CJS module at the top.
     let { query, storagePath, data, dbName, executeType } = config;
     let db = getDBConnection(dbName, storagePath, SqlStatement.sqlStatement);
     const row = db.prepare(query);
@@ -1676,10 +1808,59 @@ const createMainWin = () => {
     return result;
   });
   ipcMain.handle("database-command", async (event, config) => {
-    const { SqlStatement } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
     let { statement, statementType, executeType, dbName, data, storagePath } =
       config;
+
+    // --- replaceRules table schema (custom feature) ---
+    if (dbName === "replaceRules") {
+      const statements = {
+        getAllStatement: "SELECT * FROM replaceRules",
+        saveStatement:
+          "INSERT OR REPLACE INTO replaceRules (key, bookKey, scope, rules, isEnabled, createTime, updateTime) VALUES (@key, @bookKey, @scope, @rules, @isEnabled, @createTime, @updateTime)",
+        updateStatement:
+          "UPDATE replaceRules SET bookKey=@bookKey, scope=@scope, rules=@rules, isEnabled=@isEnabled, updateTime=@updateTime WHERE key=@key",
+        deleteStatement: "DELETE FROM replaceRules WHERE key=?",
+        deleteAllStatement: "DELETE FROM replaceRules",
+        getStatement: "SELECT * FROM replaceRules WHERE key=?",
+        getKeysStatement: "SELECT key FROM replaceRules",
+        getByBookKeyStatement: "SELECT * FROM replaceRules WHERE bookKey=?",
+        getByBookKeysStatement: (keys) =>
+          `SELECT * FROM replaceRules WHERE bookKey IN (${keys
+            .map(() => "?")
+            .join(",")})`,
+        getByKeysStatement: (keys) =>
+          `SELECT * FROM replaceRules WHERE key IN (${keys
+            .map(() => "?")
+            .join(",")})`,
+        deleteByBookKeyStatement: "DELETE FROM replaceRules WHERE bookKey=?",
+      };
+      if (!SqlStatement.sqlStatement["createTableStatement"]) {
+        SqlStatement.sqlStatement["createTableStatement"] = {};
+      }
+      if (!SqlStatement.sqlStatement["createTableStatement"]["replaceRules"]) {
+        SqlStatement.sqlStatement["createTableStatement"]["replaceRules"] =
+          "CREATE TABLE IF NOT EXISTS replaceRules (key TEXT PRIMARY KEY, bookKey TEXT, scope TEXT, rules TEXT, isEnabled INTEGER, createTime INTEGER, updateTime INTEGER)";
+      }
+      Object.keys(statements).forEach((key) => {
+        if (!SqlStatement.sqlStatement[key]) {
+          SqlStatement.sqlStatement[key] = {};
+        }
+        SqlStatement.sqlStatement[key]["replaceRules"] = statements[key];
+      });
+      if (!SqlStatement.jsonToSqlite["replaceRules"]) {
+        SqlStatement.jsonToSqlite["replaceRules"] = (data) => ({
+          ...data,
+          isEnabled: data.isEnabled ? 1 : 0,
+        });
+      }
+      if (!SqlStatement.sqliteToJson["replaceRules"]) {
+        SqlStatement.sqliteToJson["replaceRules"] = (item) => ({
+          ...item,
+          isEnabled: item.isEnabled === 1,
+        });
+      }
+    }
+
     let db = getDBConnection(dbName, storagePath, SqlStatement.sqlStatement);
     let sql = "";
     if (statementType === "string") {
@@ -1706,11 +1887,14 @@ const createMainWin = () => {
     }
   });
   ipcMain.handle("close-database", async (event, config) => {
-    const { SqlStatement } =
-      await import("./src/assets/lib/kookit-extra.min.mjs");
-    let { dbName, storagePath } = config;
-    let db = getDBConnection(dbName, storagePath, SqlStatement.sqlStatement);
+    // Closing a connection must never open one: getDBConnection() would run
+    // CREATE TABLE + several CREATE INDEX statements just to close it.
+    let { dbName } = config;
+    let db = dbConnection[dbName];
     delete dbConnection[dbName];
+    if (!db) {
+      return;
+    }
     // Flush WAL into the main .db file and flip to rollback journal mode so the
     // on-disk file is self-contained (header read/write version = 1, no -wal
     // dependency). Other consumers — e.g. the Expo app's expo-sqlite
@@ -1722,7 +1906,11 @@ const createMainWin = () => {
     } catch (error) {
       console.error("failed to checkpoint/switch journal mode:", error);
     }
-    db.close();
+    try {
+      db.close();
+    } catch (error) {
+      console.error("failed to close database:", dbName, error);
+    }
   });
   // 流式打包备份：遍历 dataPath 下的固定目录与配置文件，
   // 用 yazl 逐文件 addFile 直接写入目标 zip，避免将整库读入内存。

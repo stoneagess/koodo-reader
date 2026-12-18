@@ -10,6 +10,7 @@ import {
   ConfigService,
 } from "../../assets/lib/kookit-extra-browser.min";
 import { getCloudConfig } from "./common";
+import { existsAsync } from "./fsSafe";
 import { LocalFileManager } from "./localFile";
 import TokenService from "../storage/tokenService";
 declare var window: any;
@@ -42,21 +43,26 @@ class AsyncQueue {
 
 const saveCoverQueue = new AsyncQueue();
 class CoverUtil {
+  private static localCoverListCache: {
+    storageLocation: string;
+    list: string[];
+    time: number;
+  } | null = null;
+  static clearLocalCoverListCache() {
+    this.localCoverListCache = null;
+  }
   static async getCover(book: BookModel) {
     if (isElectron) {
       var fs = window.electronAPI.fs;
       var path = window.electronAPI.path;
       let directoryPath = path.join(getStorageLocation() || "", "cover");
-      if (!fs.existsSync(directoryPath)) {
-        return book.cover;
-      }
-      const files = fs.readdirSync(directoryPath);
+      const files = await this.getLocalCoverList();
       const imageFiles = files.filter((file) => file.startsWith(book.key));
       if (imageFiles.length === 0) {
         return book.cover;
       }
       const imageFilePath = path.join(directoryPath, imageFiles[0]);
-      if (!fs.existsSync(imageFilePath)) {
+      if (!(await existsAsync(imageFilePath))) {
         return book.cover;
       }
       return imageFilePath;
@@ -101,13 +107,7 @@ class CoverUtil {
       return true;
     }
     if (isElectron) {
-      var fs = window.electronAPI.fs;
-      var path = window.electronAPI.path;
-      let directoryPath = path.join(getStorageLocation() || "", "cover");
-      if (!fs.existsSync(directoryPath)) {
-        return false;
-      }
-      const files = fs.readdirSync(directoryPath);
+      const files = await this.getLocalCoverList();
       const imageFiles = files.filter((file) => file.startsWith(book.key));
       return imageFiles.length > 0;
     } else {
@@ -131,18 +131,16 @@ class CoverUtil {
       var fs = window.electronAPI.fs;
       var path = window.electronAPI.path;
       let directoryPath = path.join(getStorageLocation() || "", "cover");
-      if (!fs.existsSync(directoryPath)) {
-        return;
-      }
-      const files = fs.readdirSync(directoryPath);
+      const files = await this.getLocalCoverList();
       const imageFiles = files.filter((file) => file.startsWith(key));
       if (imageFiles.length === 0) {
         return;
       }
       const imageFilePath = path.join(directoryPath, imageFiles[0]);
-      if (fs.existsSync(imageFilePath)) {
+      if (await existsAsync(imageFilePath)) {
         fs.unlinkSync(imageFilePath);
       }
+      this.clearLocalCoverListCache();
     } else {
       if (ConfigService.getItem("isUseLocal") === "yes") {
         let coverList = await this.getLocalCoverList();
@@ -154,6 +152,7 @@ class CoverUtil {
           return;
         }
         await LocalFileManager.deleteFile(cover, "cover");
+        this.clearLocalCoverListCache();
       }
     }
     this.deleteCloudCover(key);
@@ -164,18 +163,16 @@ class CoverUtil {
         var fs = window.electronAPI.fs;
         var path = window.electronAPI.path;
         let directoryPath = path.join(getStorageLocation() || "", "cover");
-        if (!fs.existsSync(directoryPath)) {
-          return;
-        }
-        const files = fs.readdirSync(directoryPath);
+        const files = await this.getLocalCoverList();
         const imageFiles = files.filter((file) => file.startsWith(key));
         if (imageFiles.length === 0) {
           return;
         }
         const imageFilePath = path.join(directoryPath, imageFiles[0]);
-        if (fs.existsSync(imageFilePath)) {
+        if (await existsAsync(imageFilePath)) {
           fs.unlinkSync(imageFilePath);
         }
+        this.clearLocalCoverListCache();
       } else {
         if (ConfigService.getItem("isUseLocal") === "yes") {
           let coverList = await this.getLocalCoverList();
@@ -216,6 +213,7 @@ class CoverUtil {
         path.join(directoryPath, `${book.key}.${result.extension}`),
         Buffer.from(result.arrayBuffer)
       );
+      this.clearLocalCoverListCache();
       await this.uploadCover(
         book.key + "." + this.base64ToFileType(book.cover)
       );
@@ -413,11 +411,24 @@ class CoverUtil {
     if (isElectron) {
       var fs = window.electronAPI.fs;
       var path = window.electronAPI.path;
-      let directoryPath = path.join(getStorageLocation() || "", "cover");
-      if (!fs.existsSync(directoryPath)) {
+      const storageLocation = getStorageLocation() || "";
+      if (
+        this.localCoverListCache &&
+        this.localCoverListCache.storageLocation === storageLocation &&
+        Date.now() - this.localCoverListCache.time < 5000
+      ) {
+        return this.localCoverListCache.list;
+      }
+      let directoryPath = path.join(storageLocation, "cover");
+      if (!(await existsAsync(directoryPath))) {
         return [];
       }
       const files = fs.readdirSync(directoryPath);
+      this.localCoverListCache = {
+        storageLocation,
+        list: files,
+        time: Date.now(),
+      };
       return files;
     } else {
       if (ConfigService.getItem("isUseLocal") === "yes") {

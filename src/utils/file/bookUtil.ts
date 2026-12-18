@@ -11,6 +11,7 @@ import Book from "../../models/Book";
 import i18n from "../../i18n";
 import { getCloudConfig } from "./common";
 import CoverUtil from "./coverUtil";
+import { existsAsync } from "./fsSafe";
 import { LocalFileManager } from "./localFile";
 import TokenService from "../storage/tokenService";
 declare var window: any;
@@ -118,32 +119,43 @@ class BookUtil {
   ) {
     return new Promise<boolean>((resolve) => {
       if (isElectron) {
-        var fs = window.electronAPI.fs;
-        var path = window.electronAPI.path;
+        const fs = window.electronAPI.fs;
+        const path = window.electronAPI.path;
         let libraryBookPath = path.join(
           getStorageLocation() || "",
           `book`,
           key + "." + format
         );
 
-        if (key.startsWith("cache")) {
-          resolve(fs.existsSync(libraryBookPath));
-        } else if (bookPath && fs.existsSync(bookPath)) {
-          resolve(true);
-        } else if (fs.existsSync(libraryBookPath)) {
-          // 校验文件大小，如果大小不匹配则删除损坏文件
-          if (bookSize !== undefined && bookSize > 0) {
-            let stat = fs.statSync(libraryBookPath);
-            if (stat && stat.size !== bookSize) {
-              fs.rmSync(libraryBookPath, { force: true });
-              resolve(false);
-              return;
-            }
+        (async () => {
+          if (key.startsWith("cache")) {
+            resolve(await existsAsync(libraryBookPath));
+            return;
           }
-          resolve(true);
-        } else {
+          // Check the app's own copy first so a dead external volume can never
+          // block the list/search commit path.
+          if (await existsAsync(libraryBookPath)) {
+            if (bookSize !== undefined && bookSize > 0) {
+              try {
+                const stat = await fs.promises.stat(libraryBookPath);
+                if (stat && stat.size !== bookSize) {
+                  await fs.rm(libraryBookPath, { force: true });
+                  resolve(false);
+                  return;
+                }
+              } catch (error) {
+                // stat failure should not turn a readable copy into "offline"
+              }
+            }
+            resolve(true);
+            return;
+          }
+          if (bookPath && (await existsAsync(bookPath))) {
+            resolve(true);
+            return;
+          }
           resolve(false);
-        }
+        })();
       } else {
         if (ConfigService.getItem("isUseLocal") === "yes") {
           LocalFileManager.fileExists(key + "." + format, "book").then(
@@ -170,34 +182,32 @@ class BookUtil {
     bookPath: string
   ) {
     if (isElectron) {
-      return new Promise<File | ArrayBuffer | boolean>((resolve) => {
-        var fs = window.electronAPI.fs;
-        var path = window.electronAPI.path;
+      return (async (): Promise<File | ArrayBuffer | boolean> => {
+        const fs = window.electronAPI.fs;
+        const path = window.electronAPI.path;
         let _bookPath = path.join(
           getStorageLocation() || "",
           `book`,
           key + "." + format
         );
-        var data: any;
-        if (fs.existsSync(_bookPath)) {
-          data = fs.readFileSync(_bookPath);
-        } else if (bookPath && fs.existsSync(bookPath)) {
-          data = fs.readFileSync(bookPath);
+        let data: any;
+        if (await existsAsync(_bookPath)) {
+          data = await fs.promises.readFile(_bookPath);
+        } else if (bookPath && (await existsAsync(bookPath))) {
+          data = await fs.promises.readFile(bookPath);
         } else {
-          resolve(false);
+          return false;
         }
-
+        if (isArrayBuffer) {
+          // Skip the Blob/File copies that were never used by this branch.
+          return new Uint8Array(data).buffer;
+        }
         let blobTemp = new Blob([data]);
-        let fileTemp = new File([blobTemp], "data", {
+        return new File([blobTemp], "data", {
           lastModified: new Date().getTime(),
           type: blobTemp.type,
         });
-        if (isArrayBuffer) {
-          resolve(new Uint8Array(data).buffer);
-        } else {
-          resolve(fileTemp);
-        }
-      });
+      })();
     } else {
       if (ConfigService.getItem("isUseLocal") === "yes") {
         return LocalFileManager.readFile(
@@ -566,8 +576,8 @@ class BookUtil {
     await this.deleteCacheBook(key);
     await CoverUtil.deleteOfflineCover(key);
   }
-  static async isBookOffline(key: string) {
-    let book: Book = await DatabaseService.getRecord(key, "books");
+  static async isBookOffline(key: string, knownBook?: Book) {
+    let book: Book = knownBook || (await DatabaseService.getRecord(key, "books"));
     if (!book) {
       return true;
     }

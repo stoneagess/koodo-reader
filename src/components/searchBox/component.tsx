@@ -8,6 +8,9 @@ import {
 import ConfigUtil from "../../utils/file/configUtil";
 import BookUtil from "../../utils/file/bookUtil";
 import { useAppStore } from "../../store/useAppStore";
+import ReplaceUtil, {
+  loadReplaceRulesForBook,
+} from "../../utils/reader/replaceUtil";
 
 export interface SearchBoxProps {
   isNavSearch?: boolean;
@@ -29,15 +32,34 @@ const SearchBox = (props: SearchBoxProps) => {
   const tabMode = useAppStore((s) => s.sidebar.mode);
   const handleSearchResults = useAppStore((s) => s.handleSearchResults);
   const handleSearch = useAppStore((s) => s.handleSearch);
+  const currentBook = useAppStore((s) => s.book.currentBook);
   const { t } = useTranslation();
   const searchBoxRef = useRef<HTMLInputElement>(null);
   const [isFocused, setIsFocused] = useState(false);
+  const searchTokenRef = useRef(0);
+  const searchChunkTimerRef = useRef<ReturnType<typeof setTimeout> | null>(
+    null
+  );
+
+  const cancelPendingSearch = () => {
+    searchTokenRef.current++;
+    if (searchChunkTimerRef.current) {
+      clearTimeout(searchChunkTimerRef.current);
+      searchChunkTimerRef.current = null;
+    }
+  };
 
   useEffect(() => {
     if (props.isNavSearch) {
       let searchBox: any = document.querySelector(".header-search-box");
       searchBox && searchBox.focus();
     }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      cancelPendingSearch();
+    };
   }, []);
 
   const handleGetSearchResults = async (keyword: string) => {
@@ -70,23 +92,107 @@ const SearchBox = (props: SearchBoxProps) => {
   };
 
   const search = async (q: string) => {
+    const token = ++searchTokenRef.current;
+    if (searchChunkTimerRef.current) {
+      clearTimeout(searchChunkTimerRef.current);
+      searchChunkTimerRef.current = null;
+    }
     props.handleNavSearchState?.("searching");
-    let searchList = await htmlBook.rendition.doSearch(q);
+    const replaceRules = await loadReplaceRulesForBook(currentBook?.key || "");
+    let searchList: any[] = (await htmlBook.rendition.doSearch(q)) || [];
+    if (token !== searchTokenRef.current) return;
+
+    // When replacement rules exist, searching a replacement term also searches
+    // the original wording and dedupes identical positions in O(n).
+    if (replaceRules.length > 0) {
+      const originalTerms = ReplaceUtil.reverseSearch(q, replaceRules);
+      const seenCfi = new Set<any>();
+      const seenPosition = new Set<string>();
+      for (const existing of searchList) {
+        seenCfi.add(existing.cfi);
+        seenPosition.add(`${existing.chapterDocIndex}|${existing.excerpt}`);
+      }
+      for (const originalTerm of originalTerms) {
+        if (!originalTerm || originalTerm === q) continue;
+        const additionalResults =
+          (await htmlBook.rendition.doSearch(originalTerm)) || [];
+        if (token !== searchTokenRef.current) return;
+        for (const result of additionalResults) {
+          const positionKey = `${result.chapterDocIndex}|${result.excerpt}`;
+          if (!seenCfi.has(result.cfi) && !seenPosition.has(positionKey)) {
+            seenCfi.add(result.cfi);
+            seenPosition.add(positionKey);
+            searchList.push(result);
+          }
+        }
+      }
+    }
+
     props.handleNavSearchState?.("pending");
-    props.handleSearchList?.(
-      searchList.map((item: any) => {
-        const regex = new RegExp(
-          q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
-          "gi"
-        );
-        item.excerpt = item.excerpt.replace(
-          regex,
-          `<span class="content-search-text">$&</span>`
-        );
-        return item;
-      })
+
+    // Parse each CFI once instead of twice per comparison.
+    const parsedCfi = new Map<any, any>();
+    const getParsedCfi = (item: any) => {
+      if (parsedCfi.has(item)) return parsedCfi.get(item);
+      let value = null;
+      try {
+        value = JSON.parse(item.cfi);
+      } catch (error) {
+        // Keep original order when CFI cannot be parsed.
+      }
+      parsedCfi.set(item, value);
+      return value;
+    };
+    searchList.sort((a: any, b: any) => {
+      const chapterDiff = (a.chapterDocIndex || 0) - (b.chapterDocIndex || 0);
+      if (chapterDiff !== 0) return chapterDiff;
+      const cfiA = getParsedCfi(a);
+      const cfiB = getParsedCfi(b);
+      if (cfiA && cfiB) {
+        if (cfiA.percentage !== undefined && cfiB.percentage !== undefined) {
+          return cfiA.percentage - cfiB.percentage;
+        }
+        if (cfiA.count !== undefined && cfiB.count !== undefined) {
+          return cfiA.count - cfiB.count;
+        }
+      }
+      return 0;
+    });
+
+    const highlightRegex = new RegExp(
+      q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+      "gi"
     );
-    props.handleNavSearchState?.("done");
+    const formattedSearchList = searchList.map((item: any) => {
+      let excerpt = item.excerpt || "";
+      if (replaceRules.length > 0) {
+        excerpt = ReplaceUtil.applyRulesToSearchResult(excerpt, replaceRules);
+      }
+      item.excerpt = excerpt.replace(
+        highlightRegex,
+        `<span class="content-search-text">$&</span>`
+      );
+      return item;
+    });
+
+    // Render in small batches so thousands of hits do not block the UI.
+    const chunkSize = 80;
+    let endIndex = Math.min(chunkSize, formattedSearchList.length);
+    const renderChunk = () => {
+      if (token !== searchTokenRef.current) return;
+      props.handleSearchList?.(formattedSearchList.slice(0, endIndex));
+      if (endIndex >= formattedSearchList.length) {
+        props.handleNavSearchState?.("done");
+        searchChunkTimerRef.current = null;
+        return;
+      }
+      endIndex = Math.min(
+        endIndex + chunkSize,
+        formattedSearchList.length
+      );
+      searchChunkTimerRef.current = setTimeout(renderChunk, 16);
+    };
+    renderChunk();
   };
 
   const handleMouse = async () => {
@@ -134,6 +240,7 @@ const SearchBox = (props: SearchBoxProps) => {
   };
 
   const handleCancel = () => {
+    cancelPendingSearch();
     if (props.isNavSearch) {
       props.handleSearchList?.(null);
       props.handleNavSearchState?.("done");
