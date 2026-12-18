@@ -59,6 +59,9 @@ let isMouseMoving = false;
 const PANEL_POSITIONS = ["left", "right"] as const;
 type PanelPosition = (typeof PANEL_POSITIONS)[number];
 const PANEL_ENTER_DELAY = 500;
+// Hovering the left edge strip should open the sidebar promptly, while the
+// right panel keeps the longer delay to avoid accidental popups.
+const LEFT_PANEL_ENTER_DELAY = 220;
 const PANEL_LEAVE_DELAY = 500;
 const enterTimers: Record<string, NodeJS.Timeout | null> = {
   left: null,
@@ -227,10 +230,18 @@ const Reader = () => {
   const scheduleEnterReader = (position: string) => {
     cancelEnterReader(position);
     isEdgeHovering[position] = true;
-    const delay = stateRef.current.isPreventTrigger ? 0 : PANEL_ENTER_DELAY;
+    const delay = stateRef.current.isPreventTrigger
+      ? 0
+      : position === "left"
+      ? LEFT_PANEL_ENTER_DELAY
+      : PANEL_ENTER_DELAY;
     enterTimers[position] = setTimeout(() => {
       enterTimers[position] = null;
-      if (!isEdgeHovering[position] || isMouseMoving) return;
+      if (!isEdgeHovering[position]) return;
+      // The left edge hot zone opens the navigation sidebar as soon as the
+      // pointer dwells there (even with slight movement). Only the right
+      // panel keeps the "pointer stopped" guard.
+      if (position !== "left" && isMouseMoving) return;
       handleEnterReader(position);
     }, delay);
   };
@@ -755,7 +766,9 @@ const Reader = () => {
           handleEnterReader("left");
         }}
       >
-        <span className="icon-grid panel-icon"></span>
+        <div className="left-panel-handle">
+          <span className="icon-grid panel-icon"></span>
+        </div>
       </div>
       <div
         className="right-panel"
