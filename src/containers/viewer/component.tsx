@@ -203,6 +203,15 @@ const Viewer = (props: ViewerProps) => {
     setState((prev) => ({ ...prev, ...patch }));
   const resizeHandlerRef = useRef<(() => void) | null>(null);
   const pendingRerenderRef = useRef(false);
+  const highlightCacheRef = useRef<{
+    bookKey: string;
+    notes: any[];
+    time: number;
+    notesRef: any[];
+    highlightsRef: any[];
+  } | null>(null);
+  const pendingLocationRef = useRef<any>(null);
+  const locationTimerRef = useRef<NodeJS.Timeout | null>(null);
   const prevWidthPropsRef = useRef({
     margin,
     scale,
@@ -215,10 +224,31 @@ const Viewer = (props: ViewerProps) => {
 
   const handleHighlight = async (rendition: any) => {
     if (!rendition) return;
-    let highlighters: any = await DatabaseService.getRecordsByBookKey(
-      propsRef.current.currentBook.key,
-      "notes"
-    );
+    // `rendered` fires on every page turn; re-use the book's highlighters for
+    // a short window instead of issuing a full bookKey query each time.
+    const bookKey = propsRef.current.currentBook.key;
+    const storeReader = useAppStore.getState().reader;
+    let highlighters: any;
+    if (
+      highlightCacheRef.current &&
+      highlightCacheRef.current.bookKey === bookKey &&
+      highlightCacheRef.current.notesRef === storeReader.notes &&
+      highlightCacheRef.current.highlightsRef === storeReader.highlights &&
+      Date.now() - highlightCacheRef.current.time < 3000
+    ) {
+      highlighters = highlightCacheRef.current.notes;
+    } else {
+      const notesRef = storeReader.notes;
+      const highlightsRef = storeReader.highlights;
+      highlighters = await DatabaseService.getRecordsByBookKey(bookKey, "notes");
+      highlightCacheRef.current = {
+        bookKey,
+        notes: highlighters,
+        time: Date.now(),
+        notesRef,
+        highlightsRef,
+      };
+    }
     if (!highlighters) return;
     let highlightersByChapter = highlighters.filter((item: Note) => {
       let cfi = JSON.parse(item.cfi);
@@ -803,16 +833,35 @@ const Viewer = (props: ViewerProps) => {
     }
   };
 
+  const flushLocation = () => {
+    if (!pendingLocationRef.current) {
+      return;
+    }
+    ConfigService.setObjectConfig(
+      propsRef.current.currentBook.key,
+      pendingLocationRef.current,
+      "recordLocation"
+    );
+    pendingLocationRef.current = null;
+    if (locationTimerRef.current) {
+      clearTimeout(locationTimerRef.current);
+      locationTimerRef.current = null;
+    }
+  };
   const handleLocation = () => {
     if (!propsRef.current.htmlBook) {
       return;
     }
     let position = propsRef.current.htmlBook.rendition.getPosition();
-    ConfigService.setObjectConfig(
-      propsRef.current.currentBook.key,
-      position,
-      "recordLocation"
-    );
+    // `rendered` can fire repeatedly while flipping pages quickly; coalesce
+    // recordLocation writes instead of persisting on every single event.
+    pendingLocationRef.current = position;
+    if (locationTimerRef.current) {
+      clearTimeout(locationTimerRef.current);
+    }
+    locationTimerRef.current = setTimeout(() => {
+      flushLocation();
+    }, 300);
   };
   const handleBindGesture = () => {
     let docs = getIframeDoc(propsRef.current.currentBook);
@@ -955,6 +1004,7 @@ const Viewer = (props: ViewerProps) => {
     window.addEventListener("resize", resizeHandler);
     return () => {
       teardownOverlayTurn();
+      flushLocation();
       if (resizeHandlerRef.current) {
         window.removeEventListener("resize", resizeHandlerRef.current);
         resizeHandlerRef.current = null;

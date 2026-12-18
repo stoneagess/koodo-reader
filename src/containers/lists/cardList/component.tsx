@@ -48,13 +48,17 @@ const CardList = (props: CardListProps) => {
     const adaptiveItemsPerPage =
       screenHeight > 800 ? itemsPerPage + 8 : itemsPerPage;
     let initialCards = sortedCards.slice(0, adaptiveItemsPerPage);
-    let initialDisplayedCards: Note[] = [];
-    for (let i = 0; i < initialCards.length; i++) {
-      let card = await DatabaseService.getRecord(initialCards[i].key, "notes");
-      if (card) {
-        initialDisplayedCards.push(card);
-      }
-    }
+    // One batched query instead of one getRecord() IPC round-trip per card.
+    const initialRecords = await DatabaseService.getRecordsByKeys(
+      initialCards.map((card) => card.key),
+      "notes"
+    );
+    const initialMap = new Map(
+      initialRecords.map((card: any) => [card.key, card])
+    );
+    let initialDisplayedCards = initialCards
+      .map((card) => initialMap.get(card.key))
+      .filter((card) => card) as Note[];
 
     setState({
       displayedCards: initialDisplayedCards,
@@ -80,13 +84,16 @@ const CardList = (props: CardListProps) => {
       const startIndex = currentPage * itemsPerPage;
       const endIndex = nextPage * itemsPerPage;
       let newCards = sortedCards.slice(startIndex, endIndex);
-      let newDisplayedCards: Note[] = [];
-      for (let i = 0; i < newCards.length; i++) {
-        let card = await DatabaseService.getRecord(newCards[i].key, "notes");
-        if (card) {
-          newDisplayedCards.push(card);
-        }
-      }
+      const newRecords = await DatabaseService.getRecordsByKeys(
+        newCards.map((card) => card.key),
+        "notes"
+      );
+      const newMap = new Map(
+        newRecords.map((card: any) => [card.key, card])
+      );
+      let newDisplayedCards = newCards
+        .map((card) => newMap.get(card.key))
+        .filter((card) => card) as Note[];
 
       setState((prev) => ({
         ...prev,
@@ -190,7 +197,7 @@ const CardList = (props: CardListProps) => {
       return (
         <li
           className="card-list-item"
-          key={index}
+          key={item.key}
           style={
             props.mode === "note" && !isCollapsed
               ? { height: "250px" }

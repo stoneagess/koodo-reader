@@ -366,6 +366,22 @@ const Header = (props: HeaderProps) => {
     setIsSync(isSyncing);
   };
 
+  const getSyncConcurrencyLimit = () => {
+    const service = ConfigService.getItem("defaultSyncOption");
+    if (service === "ftp" || service === "adrive") {
+      return 1;
+    }
+    if (
+      service === "webdav" ||
+      service === "sftp" ||
+      service === "smb" ||
+      service === "s3compatible"
+    ) {
+      return 3;
+    }
+    return 6;
+  };
+
   const handleCloudSync = async (
     userInfo?: any
   ): Promise<false | undefined> => {
@@ -515,7 +531,7 @@ const Header = (props: HeaderProps) => {
       );
       await SyncHelper.runTasksWithLimit(
         tasks,
-        99,
+        getSyncConcurrencyLimit(),
         ConfigService.getItem("defaultSyncOption")
       );
 
@@ -564,10 +580,23 @@ const Header = (props: HeaderProps) => {
 
     const init = async () => {
       if (isElectron) {
-        try {
-          await generateSnapshot();
-        } catch (error) {
-          console.error("Failed to generate snapshot:", error);
+        // Snapshot creation compresses databases with JSZip on the renderer
+        // main thread and used to block startup / first paint. Defer it to an
+        // idle period with a hard deadline instead of awaiting it here.
+        // Intentionally not cancelled on unmount: opening a book right after
+        // launch must not suppress snapshot creation.
+        const runSnapshot = async () => {
+          try {
+            await generateSnapshot();
+          } catch (error) {
+            console.error("Failed to generate snapshot:", error);
+          }
+        };
+        const requestIdle = (window as any).requestIdleCallback;
+        if (typeof requestIdle === "function") {
+          requestIdle(runSnapshot, { timeout: 60000 });
+        } else {
+          setTimeout(runSnapshot, 15000);
         }
       }
       handleFetchAuthed();

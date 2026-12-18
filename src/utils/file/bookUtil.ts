@@ -15,6 +15,9 @@ import { existsAsync } from "./fsSafe";
 import { LocalFileManager } from "./localFile";
 import TokenService from "../storage/tokenService";
 declare var window: any;
+// Prevent rapid repeated clicks on the same book from opening duplicate
+// reader windows / tabs while the book is being prepared.
+const openingBookKeys: { [key: string]: boolean } = {};
 
 class BookUtil {
   private static isDownloading = false;
@@ -250,6 +253,11 @@ class BookUtil {
     });
   }
   static async redirectBook(book: BookModel) {
+    if (openingBookKeys[book.key]) {
+      return;
+    }
+    openingBookKeys[book.key] = true;
+    try {
     let toastId = "offline-book-" + book.key;
 
     // Wait for any ongoing download to complete before starting a new one
@@ -358,6 +366,7 @@ class BookUtil {
           url: `${window.location.href.split("#")[0]}#/${ref}/${
             book.key
           }?title=${book.name}&file=${book.key}`,
+          bookKey: book.key,
           isMergeWord: ConfigService.getReaderConfig("isMergeWord"),
           isAutoFullscreen: ConfigService.getReaderConfig("isAutoFullscreen"),
           isAutoMaximize: ConfigService.getReaderConfig("isAutoMaximize"),
@@ -369,8 +378,14 @@ class BookUtil {
       window.open(
         `${window.location.href.split("#")[0]}#/${ref}/${book.key}?title=${
           book.name
-        }&file=${book.key}`
+        }&file=${book.key}`,
+        `koodo-reader-${book.key}`
       );
+    }
+    } finally {
+      setTimeout(() => {
+        delete openingBookKeys[book.key];
+      }, 1500);
     }
   }
   static getBookUrl(book: BookModel) {

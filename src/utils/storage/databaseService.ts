@@ -322,6 +322,9 @@ class DatabaseService {
     keys: string[],
     dbName: string
   ): Promise<any[]> {
+    if (!keys || keys.length === 0) {
+      return [];
+    }
     // 契约与移动端一致：返回顺序 = 传入 keys 顺序（去重，DB 中缺失的 key
     // 丢弃）。语句层（getByKeysStatement）只按 key 批量取行、不保证顺序，
     // 顺序统一在 service 层恢复，三端行为保持一致。

@@ -518,11 +518,12 @@ const Reader = () => {
       }));
     }, 60000);
 
-    window.addEventListener("beforeunload", function () {
+    const handleBeforeUnload = () => {
       if (!isElectron) {
         ConfigService.setReaderConfig("isFinishWebReading", "yes");
       }
-    });
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
     let latestPointerY: number | null = null;
     const updateQuickButtons = () => {
       if (latestPointerY === null) return;
@@ -580,6 +581,7 @@ const Reader = () => {
       updateState({ isNearEdge: false });
     }, 1500);
     return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
       window.removeEventListener("mousemove", handleMouseMove);
       document.documentElement.removeEventListener(
         "mouseleave",

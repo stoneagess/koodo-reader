@@ -232,28 +232,29 @@ const NavList = (props: NavListProps) => {
       );
     } else if (currentTab === "notes") {
       let noteList = notes.filter((item) => item.bookKey === currentBook.key);
-      let fullNotes: any[] = [];
-      for (let i = 0; i < noteList.length; i++) {
-        let note = await DatabaseService.getRecord(noteList[i].key, "notes");
-        if (note) {
-          fullNotes.push(note);
-        }
-      }
+      let noteRecords = await DatabaseService.getRecordsByKeys(
+        noteList.map((item) => item.key),
+        "notes"
+      );
+      const noteMap = new Map(noteRecords.map((item: any) => [item.key, item]));
+      let fullNotes = noteList
+        .map((item) => noteMap.get(item.key))
+        .filter((item) => item);
       applyData(fullNotes);
     } else {
       let highlightList = highlights.filter(
         (item) => item.bookKey === currentBook.key
       );
-      let fullHighlights: any[] = [];
-      for (let i = 0; i < highlightList.length; i++) {
-        let highlight = await DatabaseService.getRecord(
-          highlightList[i].key,
-          "notes"
-        );
-        if (highlight) {
-          fullHighlights.push(highlight);
-        }
-      }
+      let highlightRecords = await DatabaseService.getRecordsByKeys(
+        highlightList.map((item) => item.key),
+        "notes"
+      );
+      const highlightMap = new Map(
+        highlightRecords.map((item: any) => [item.key, item])
+      );
+      let fullHighlights = highlightList
+        .map((item) => highlightMap.get(item.key))
+        .filter((item) => item);
       applyData(fullHighlights);
     }
   };

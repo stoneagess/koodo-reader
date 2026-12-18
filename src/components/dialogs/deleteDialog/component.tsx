@@ -180,14 +180,39 @@ const DeleteDialog = (props: DeleteDialogProps) => {
     toast.loading(t("Deleting..."), {
       id: "delete-books",
     });
-    let keyArr = ConfigService.getAllListConfig("deletedBooks");
+    const rawKeys = ConfigService.getAllListConfig("deletedBooks") || [];
+    const keyArr: string[] = [];
+    const seen = new Set<string>();
+    for (const key of Array.isArray(rawKeys) ? rawKeys : []) {
+      if (typeof key === "string" && key && !seen.has(key)) {
+        seen.add(key);
+        keyArr.push(key);
+      }
+    }
+    // Batch load records instead of one getRecord() IPC per deleted book;
+    // with a large trash this used to freeze the app for a long time.
+    let fullDeletedBooks: any[] = [];
+    try {
+      for (let i = 0; i < keyArr.length; i += 400) {
+        const chunk = await DatabaseService.getRecordsByKeys(
+          keyArr.slice(i, i + 400),
+          "books"
+        );
+        fullDeletedBooks = fullDeletedBooks.concat(chunk || []);
+      }
+    } catch (error) {
+      // Still clear the trash even if format lookup fails; deleteBook()
+      // falls back to "epub" and always removes the database record.
+      console.error("Failed to load deleted book records:", error);
+    }
+    const formatMap = new Map<string, string>();
+    for (const book of fullDeletedBooks) {
+      if (book && book.key && book.format) {
+        formatMap.set(book.key, book.format.toLowerCase());
+      }
+    }
     for (let i = 0; i < keyArr.length; i++) {
-      const deletedBook = await DatabaseService.getRecord(
-        keyArr[i],
-        "books"
-      );
-      let format = deletedBook?.format.toLowerCase();
-      await deleteBook(keyArr[i], format || "epub");
+      await deleteBook(keyArr[i], formatMap.get(keyArr[i]) || "epub");
     }
     await handleFetchBooks();
     if (useAppStore.getState().manager.books.length === 0) {

@@ -252,6 +252,18 @@ const BookListItem: React.FC<BookItemProps> = (props) => {
           <div className="book-item-list-author">
             <Trans>{props.book.author || "Unknown author"}</Trans>
           </div>
+          <div className="book-item-list-size">
+            {props.book.size
+              ? props.book.size / 1024 / 1024 > 1
+                ? (props.book.size / 1024 / 1024).toFixed(1) + " MB"
+                : (props.book.size / 1024).toFixed(0) + " KB"
+              : "0 KB"}
+          </div>
+          <div className="book-item-list-added-time">
+            {props.book.key && !props.book.key.startsWith("cache-")
+              ? new Date(parseInt(props.book.key)).toLocaleDateString()
+              : "N/A"}
+          </div>
         </p>
       </div>
       {isOpenActionDialog && props.book.key === currentBook.key ? (

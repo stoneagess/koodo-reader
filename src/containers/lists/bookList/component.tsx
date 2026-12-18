@@ -34,6 +34,10 @@ export interface BookListState {
 const collectionUtil = new CollectionUtil(ConfigService);
 declare var window: any;
 let currentBookMode = "home";
+// On large displays columns x rows can exceed 100 items (e.g. 17 x 8 = 136 on
+// 2560x1400). Mounting that many book items at once froze first paint; cap
+// each page and load the rest while scrolling.
+const MAX_BOOKS_PER_PAGE = 48;
 function getBookCountPerPage() {
   const container = document.querySelector(
     ".book-list-container"
@@ -45,7 +49,7 @@ function getBookCountPerPage() {
   const bookHeight = 201;
   const columns = Math.max(1, Math.floor(containerWidth / bookWidth));
   const rows = Math.max(1, Math.floor(containerHeight / bookHeight)) + 2;
-  return columns * rows;
+  return Math.min(columns * rows, MAX_BOOKS_PER_PAGE);
 }
 
 const BookList = () => {
@@ -62,6 +66,7 @@ const BookList = () => {
   const handleLoadMore = useAppStore((s) => s.handleLoadMore);
   const { t } = useTranslation();
   const scrollContainer = useRef<HTMLUListElement | null>(null);
+  const loadBooksTokenRef = useRef(0);
   const [state, setState] = useState<BookListState>(() => ({
     favoriteBooks: Object.keys(ConfigService.getAllListConfig("favoriteBooks"))
       .length,
@@ -256,22 +261,36 @@ const BookList = () => {
   const loadFullBooksData = async (
     displayedBooksCount = stateRef.current.displayedBooksCount
   ) => {
+    const token = ++loadBooksTokenRef.current;
     const { books } = handleBooks();
     const displayedBooks = books.slice(0, displayedBooksCount);
 
+    // Search results already come from "SELECT * FROM books" and collections
+    // are rebuilt from config; avoid a getRecord() IPC per displayed book.
+    const bookKeys = isSearch
+      ? []
+      : displayedBooks
+          .filter((item) => !collectionUtil.isCollection(item.key))
+          .map((item) => item.key);
+    const records = await DatabaseService.getRecordsByKeys(bookKeys, "books");
+    if (token !== loadBooksTokenRef.current) {
+      return;
+    }
+    const recordMap = new Map(records.map((book: Book) => [book.key, book]));
+
     const fullBooksData: Book[] = [];
     for (let i = 0; i < displayedBooks.length; i++) {
-      const key = displayedBooks[i].key;
-      if (collectionUtil.isCollection(key)) {
-        const collection = collectionUtil.getCollection(key);
+      const item = displayedBooks[i];
+      if (collectionUtil.isCollection(item.key)) {
+        const collection = collectionUtil.getCollection(item.key);
         if (collection) {
           fullBooksData.push(collectionUtil.getCollectionAsBook(collection));
         }
         continue;
       }
-      const book = await DatabaseService.getRecord(key, "books");
+      const book = isSearch ? item : recordMap.get(item.key);
       if (book) {
-        fullBooksData.push(book);
+        fullBooksData.push(book as Book);
       }
     }
 
@@ -288,6 +307,9 @@ const BookList = () => {
   };
 
   const loadMoreBooks = () => {
+    if (stateRef.current.isLoadingMore) {
+      return;
+    }
     const { books } = handleBooks();
     const { displayedBooksCount } = stateRef.current;
 
@@ -297,6 +319,11 @@ const BookList = () => {
 
     setState((prevState) => ({ ...prevState, isLoadingMore: true }));
     handleLoadMore(true);
+    const token = loadBooksTokenRef.current;
+    // Search results are already in memory: a frame (16ms) between batches
+    // keeps the first search interactive without mounting all hits at once.
+    // Other modes keep the existing 100ms cadence.
+    const batchDelay = isSearch ? 16 : 100;
     setTimeout(async () => {
       const newDisplayedBooksCount = Math.min(
         displayedBooksCount + getBookCountPerPage(),
@@ -305,10 +332,21 @@ const BookList = () => {
 
       const newBooks = books.slice(displayedBooksCount, newDisplayedBooksCount);
       const newFullBooksData: Book[] = [];
+      const bookKeys = isSearch
+        ? []
+        : newBooks
+            .filter((item) => !collectionUtil.isCollection(item.key))
+            .map((item) => item.key);
+      const records = await DatabaseService.getRecordsByKeys(bookKeys, "books");
+      if (token !== loadBooksTokenRef.current) {
+        setState((prevState) => ({ ...prevState, isLoadingMore: false }));
+        return;
+      }
+      const recordMap = new Map(records.map((book: Book) => [book.key, book]));
       for (let i = 0; i < newBooks.length; i++) {
-        const key = newBooks[i].key;
-        if (collectionUtil.isCollection(key)) {
-          const collection = collectionUtil.getCollection(key);
+        const item = newBooks[i];
+        if (collectionUtil.isCollection(item.key)) {
+          const collection = collectionUtil.getCollection(item.key);
           if (collection) {
             newFullBooksData.push(
               collectionUtil.getCollectionAsBook(collection)
@@ -316,9 +354,9 @@ const BookList = () => {
           }
           continue;
         }
-        const book = await DatabaseService.getRecord(key, "books");
+        const book = isSearch ? item : recordMap.get(item.key);
         if (book) {
-          newFullBooksData.push(book);
+          newFullBooksData.push(book as Book);
         }
       }
 
@@ -326,9 +364,9 @@ const BookList = () => {
         ...prevState,
         displayedBooksCount: newDisplayedBooksCount,
         isLoadingMore: false,
-        fullBooksData: [...stateRef.current.fullBooksData, ...newFullBooksData],
+        fullBooksData: [...prevState.fullBooksData, ...newFullBooksData],
       }));
-    }, 100);
+    }, batchDelay);
   };
 
   const handleScroll = () => {
@@ -342,12 +380,6 @@ const BookList = () => {
   };
 
   const handleFinishReadingRef = useLatest(handleFinishReading);
-  const handleScrollRef = useLatest(handleScroll);
-
-  useEffect(() => {
-    handleFetchBooks();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
 
   useEffect(() => {
     const displayedBooksCount = getBookCountPerPage();
@@ -361,14 +393,6 @@ const BookList = () => {
       handleFetchBooks();
     });
     window.addEventListener("resize", resizeHandler);
-
-    const scrollContainerCurrent = scrollContainer.current;
-    const scrollHandler = () => {
-      handleScrollRef.current();
-    };
-    if (scrollContainerCurrent) {
-      scrollContainerCurrent.addEventListener("scroll", scrollHandler);
-    }
 
     const visibilityChangeHandler = async () => {
       if (document.visibilityState === "visible" && !isElectron) {
@@ -389,10 +413,6 @@ const BookList = () => {
     loadFullBooksData(displayedBooksCount);
 
     return () => {
-      if (scrollContainerCurrent) {
-        scrollContainerCurrent.removeEventListener("scroll", scrollHandler);
-      }
-
       window.removeEventListener("resize", resizeHandler);
 
       document.removeEventListener("visibilitychange", visibilityChangeHandler);
@@ -439,6 +459,36 @@ const BookList = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [books, searchResults, isSearch, mode, shelfTitle]);
 
+  // When the rendered page is shorter than the scroll container there is no
+  // scrollbar, so a scroll event can never fire and remaining books would
+  // never load. Keep growing the page in batches until it overflows.
+  useEffect(() => {
+    if (state.isLoadingMore || state.fullBooksData.length === 0) {
+      return;
+    }
+    const container = scrollContainer.current;
+    if (!container || container.clientHeight === 0) {
+      return;
+    }
+    const { books: currentBooks } = handleBooks();
+    if (state.displayedBooksCount >= currentBooks.length) {
+      return;
+    }
+    if (container.scrollHeight <= container.clientHeight + 300) {
+      loadMoreBooks();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    state.displayedBooksCount,
+    state.fullBooksData,
+    state.isLoadingMore,
+    books,
+    searchResults,
+    isSearch,
+    mode,
+    shelfTitle,
+  ]);
+
   const prevReadingStatusFilterRef = useRef(state.readingStatusFilter);
   useEffect(() => {
     const prevReadingStatusFilter = prevReadingStatusFilterRef.current;
@@ -464,9 +514,14 @@ const BookList = () => {
     }
 
     const filteredKeys = new Set(books.map((b) => b.key));
-    const displayedBooks = isSearch
-      ? books
-      : state.fullBooksData.filter((b) => filteredKeys.has(b.key));
+    // Cap search results to the current page as well: broad library keyword
+    // queries can match thousands of books and mounting them all froze the
+    // UI. Non-search modes already only hold the loaded page in fullBooksData.
+    const displayedBooks = (
+      isSearch
+        ? books
+        : state.fullBooksData.filter((b) => filteredKeys.has(b.key))
+    ).slice(0, state.displayedBooksCount);
 
     return displayedBooks.map((item: BookModel, index: number) => {
       if (collectionUtil.isCollection(item.key)) {
@@ -504,7 +559,7 @@ const BookList = () => {
       }
       return viewMode === "list" ? (
         <BookListItem
-          key={index}
+          key={item.key}
           {...({
             book: item,
             isSelected: selectedBooks.indexOf(item.key) > -1,
@@ -514,7 +569,7 @@ const BookList = () => {
         />
       ) : viewMode === "card" ? (
         <BookCardItem
-          key={index}
+          key={item.key}
           {...({
             book: item,
             cardScale: state.cardScale,
@@ -525,7 +580,7 @@ const BookList = () => {
         />
       ) : (
         <BookCoverItem
-          key={index}
+          key={item.key}
           {...({
             book: item,
             isSelected: selectedBooks.indexOf(item.key) > -1,
@@ -618,6 +673,7 @@ const BookList = () => {
               (viewMode === "cover" ? " book-list-cover-box" : "")
             }
             ref={scrollContainer}
+            onScroll={handleScroll}
             style={{ "--card-scale": state.cardScale } as React.CSSProperties}
           >
             {renderBookList(displayedBookList, bookMode)}

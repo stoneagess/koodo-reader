@@ -297,27 +297,23 @@ export const backupToConfigJson = async () => {
 };
 export const zipBook = (zip: any) => {
   return new Promise<boolean>(async (resolve) => {
-    let books = await DatabaseService.getAllRecords("books");
+    let books = (await DatabaseService.getAllRecords("books")) || [];
     let bookZip = zip.folder("book");
-    let data: any = [];
-    books &&
-      books.forEach((item) => {
-        data.push(
-          BookUtil.fetchBook(
-            item.key,
-            item.format.toLowerCase(),
-            false,
-            item.path
-          )
-        );
-      });
     try {
-      let results = await Promise.all(data);
+      // Fetch one book at a time: Promise.all held every book buffer in
+      // memory at once, which could exhaust memory for large libraries.
       for (let i = 0; i < books.length; i++) {
-        results[i] &&
+        const item = books[i];
+        const result = await BookUtil.fetchBook(
+          item.key,
+          item.format.toLowerCase(),
+          false,
+          item.path
+        );
+        result &&
           bookZip.file(
-            `${books[i].key}.${books[i].format.toLocaleLowerCase()}`,
-            results[i]
+            `${item.key}.${item.format.toLocaleLowerCase()}`,
+            result
           );
       }
       resolve(true);

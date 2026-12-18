@@ -425,29 +425,27 @@ const ImportLocal = (props: ImportLocalProps) => {
       .toLocaleLowerCase();
     let bookName = file.name.substr(0, file.name.length - extension.length - 1);
     return new Promise<void>(async (resolve) => {
-      let isRepeat = false;
       let repeatBook: BookModel | null = await BookUtil.getBookByMd5(md5);
       if (repeatBook) {
-        isRepeat = true;
-        if (books && books.length > 0) {
-          books.forEach((item) => {
-            if (item.key === repeatBook!.key) {
-              toast.error(t("Duplicate book"));
-              return resolve();
-            }
-          });
-        }
-        if (deletedBooks && deletedBooks.length > 0) {
-          deletedBooks.forEach((item) => {
-            if (item.key === repeatBook!.key) {
-              toast.error(t("Duplicate book in trash bin"));
-              return resolve();
-            }
-          });
+        // some() instead of forEach + resolve(): shows exactly one toast and
+        // resolves immediately, including for orphan database records.
+        const isInLibrary = (books || []).some(
+          (item) => item && item.key === repeatBook!.key
+        );
+        const isInTrash = (deletedBooks || []).some(
+          (item) => item && item.key === repeatBook!.key
+        );
+        if (isInLibrary) {
+          toast.error(t("Duplicate book"));
+        } else if (isInTrash) {
+          toast.error(t("Duplicate book in trash bin"));
+        } else {
+          console.warn("Orphan book record found for md5", md5, repeatBook);
+          toast.error(t("Duplicate book"));
         }
         return resolve();
       }
-      if (!isRepeat) {
+      if (!repeatBook) {
         // Pick the first candidate path that actually exists on disk.
         // There are two candidates:
         // 1. file.path - real disk path for drag & drop / dialog import,
@@ -1277,20 +1275,26 @@ const ImportLocal = (props: ImportLocalProps) => {
                           //get all files in the folder
                           const fs = window.electronAPI.fs;
                           const path = window.electronAPI.path;
-                          const getAllFiles = (dirPath: string): string[] => {
+                          const getAllFiles = async (
+                            dirPath: string
+                          ): Promise<string[]> => {
                             let files: string[] = [];
 
                             try {
-                              const items = fs.readdirSync(dirPath);
+                              const items = await fs.promises.readdir(
+                                dirPath
+                              );
 
                               for (const item of items) {
                                 const fullPath = path.join(dirPath, item);
-                                const stat = fs.statSync(fullPath);
+                                const stat = await fs.promises.stat(fullPath);
 
-                                if (stat.isDirectory) {
+                                if (stat.isDirectory()) {
                                   // Recursively get files from subdirectories
-                                  files = files.concat(getAllFiles(fullPath));
-                                } else if (stat.isFile) {
+                                  files = files.concat(
+                                    await getAllFiles(fullPath)
+                                  );
+                                } else if (stat.isFile()) {
                                   // Check if file has supported format
                                   const ext = path
                                     .extname(item)
@@ -1317,7 +1321,7 @@ const ImportLocal = (props: ImportLocalProps) => {
                           };
 
                           // Get all supported book files
-                          const allFiles = getAllFiles(newPath);
+                          const allFiles = await getAllFiles(newPath);
                           // Process each file
                           for (const filePath of allFiles) {
                             try {

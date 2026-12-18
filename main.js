@@ -167,6 +167,9 @@ let tray = null;
 let isQuitting = false;
 let readerWindow;
 let readerWindowList = [];
+// Reuse / focus the existing reader window for the same book instead of
+// opening a duplicate window on repeated clicks.
+let readerWindowMap = new Map();
 let dictWindow;
 let transWindow;
 let linkWindow;
@@ -1209,8 +1212,27 @@ const createMainWin = () => {
     });
   });
   ipcMain.handle("open-book", (event, config) => {
-    let { url, isMergeWord, isAutoFullscreen, isAutoMaximize, isPreventSleep } =
-      config;
+    let {
+      url,
+      bookKey,
+      isMergeWord,
+      isAutoFullscreen,
+      isAutoMaximize,
+      isPreventSleep,
+    } = config;
+    if (bookKey) {
+      const existingReaderWindow = readerWindowMap.get(bookKey);
+      if (existingReaderWindow && !existingReaderWindow.isDestroyed()) {
+        if (existingReaderWindow.isMinimized()) {
+          existingReaderWindow.restore();
+        }
+        existingReaderWindow.show();
+        existingReaderWindow.focus();
+        event.returnValue = "success";
+        return;
+      }
+      readerWindowMap.delete(bookKey);
+    }
     store.set({
       url,
       isMergeWord: isMergeWord || "no",
@@ -1276,6 +1298,10 @@ const createMainWin = () => {
       readerWindow.loadURL(url);
       // readerWindow.webContents.openDevTools();
     }
+    const currentReaderWindow = readerWindow;
+    if (bookKey) {
+      readerWindowMap.set(bookKey, currentReaderWindow);
+    }
     hardenAppContents(readerWindow.webContents);
     bindReaderWindowState(readerWindow);
     if (store.get("isAlwaysOnTop") === "yes") {
@@ -1332,6 +1358,17 @@ const createMainWin = () => {
       if (readerWindow && !readerWindow.isDestroyed()) {
         readerWindowReadyToClose = true;
         readerWindow.close();
+      }
+    });
+    currentReaderWindow.on("closed", () => {
+      if (bookKey && readerWindowMap.get(bookKey) === currentReaderWindow) {
+        readerWindowMap.delete(bookKey);
+      }
+      readerWindowList = readerWindowList.filter(
+        (win) => win !== currentReaderWindow
+      );
+      if (readerWindow === currentReaderWindow) {
+        readerWindow = null;
       }
     });
 
@@ -2706,25 +2743,45 @@ const serializeArg = (arg) => {
   }
   return String(arg);
 };
+// A closed stdout/stderr pipe (launched from a script, terminal closed, etc.)
+// makes the original console throw EPIPE and would crash the main process
+// during heavy database / book operations. Never let logging throw.
+const writeLogSafely = (level, args) => {
+  try {
+    if (log && typeof log[level] === "function") {
+      log[level](args.map(serializeArg).join(" "));
+    }
+  } catch (error) {
+    // ignore logging failures
+  }
+};
 const originalConsoleLog = console.log;
 console.log = function (...args) {
-  originalConsoleLog(...args); // 保留原日志
-  log.info(args.map(serializeArg).join(" ")); // 写入日志文件
+  try {
+    originalConsoleLog(...args); // 保留原日志
+  } catch (error) {}
+  writeLogSafely("info", args);
 };
 const originalConsoleError = console.error;
 console.error = function (...args) {
-  originalConsoleError(...args); // 保留原错误日志
-  log.error(args.map(serializeArg).join(" ")); // 写入错误日志文件
+  try {
+    originalConsoleError(...args); // 保留原错误日志
+  } catch (error) {}
+  writeLogSafely("error", args);
 };
 const originalConsoleWarn = console.warn;
 console.warn = function (...args) {
-  originalConsoleWarn(...args); // 保留原警告日志
-  log.warn(args.map(serializeArg).join(" ")); // 写入警告日志文件
+  try {
+    originalConsoleWarn(...args); // 保留原警告日志
+  } catch (error) {}
+  writeLogSafely("warn", args);
 };
 const originalConsoleInfo = console.info;
 console.info = function (...args) {
-  originalConsoleInfo(...args); // 保留原信息日志
-  log.info(args.map(serializeArg).join(" ")); // 写入信息日志文件
+  try {
+    originalConsoleInfo(...args); // 保留原信息日志
+  } catch (error) {}
+  writeLogSafely("info", args);
 };
 
 // Handle MacOS deep linking
