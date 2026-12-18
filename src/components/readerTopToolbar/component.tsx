@@ -45,6 +45,7 @@ const ReaderTopToolbar = (props: ReaderTopToolbarProps) => {
   const currentBook = useAppStore((s) => s.book.currentBook);
   const htmlBook = useAppStore((s) => s.reader.htmlBook);
   const readerMode = useAppStore((s) => s.reader.readerMode);
+  const isNavLocked = useAppStore((s) => s.reader.isNavLocked);
   const isSettingLocked = useAppStore((s) => s.reader.isSettingLocked);
   const isDockedRight = useAppStore((s) => s.reader.isDockedRight);
   const isAnnotationOpen = useAppStore((s) => s.reader.isAnnotationOpen);
@@ -215,6 +216,26 @@ const ReaderTopToolbar = (props: ReaderTopToolbarProps) => {
   const showMacWindowControls =
     props.isSeparateElectronWindow && props.isMacOS && !props.isMergeWord;
 
+  // A locked navigation sidebar is docked at the left (299px, z-index 15).
+  // The toolbar used to stay at left:15 with z-index 9, so exit / bookmark /
+  // fullscreen were painted underneath the sidebar and became unreachable.
+  // Shift it into the reading area like the bottom toolbar and let the
+  // reading-time text truncate when the right panel + quick buttons need room.
+  const rightPanelDocked = isSettingLocked || isDockedRight;
+  const toolbarLeft = isNavLocked
+    ? 315
+    : props.isMacOS &&
+      !props.isMergeWord &&
+      props.isSeparateElectronWindow
+    ? 125
+    : 15;
+  const quickButtonsReserve = 372;
+  // 150px tool icons + 12px left margin + 16px breathing room before the
+  // top-right quick buttons.
+  const timeTextMaxWidth = `max(0px, calc(100vw - ${
+    toolbarLeft + (rightPanelDocked ? 300 : 0) + quickButtonsReserve + 178
+  }px))`;
+
   return (
     <>
       {showMacWindowControls && (
@@ -240,12 +261,7 @@ const ReaderTopToolbar = (props: ReaderTopToolbarProps) => {
             ...DRAG_REGION_STYLE,
             position: "absolute",
             top: 0,
-            left:
-              props.isMacOS &&
-              !props.isMergeWord &&
-              props.isSeparateElectronWindow
-                ? 125
-                : 15,
+            left: toolbarLeft,
             zIndex: 9,
             height: 28,
             display: "flex",
@@ -308,14 +324,17 @@ const ReaderTopToolbar = (props: ReaderTopToolbarProps) => {
             style={{
               ...DRAG_REGION_STYLE,
               height: 28,
-              display: "flex",
-              alignItems: "center",
+              display: "block",
               fontSize: 13,
               lineHeight: "28px",
               whiteSpace: "nowrap",
               opacity: 0.9,
               marginTop: 12,
               marginLeft: 12,
+              minWidth: 0,
+              maxWidth: timeTextMaxWidth,
+              overflow: "hidden",
+              textOverflow: "ellipsis",
             }}
           >
             <Trans
