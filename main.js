@@ -1220,11 +1220,18 @@ const createMainWin = () => {
       isAutoMaximize,
       isPreventSleep,
     } = config;
+    const shouldAutoMaximize =
+      isAutoMaximize === "yes" && isMergeWord !== "yes";
     if (bookKey) {
       const existingReaderWindow = readerWindowMap.get(bookKey);
       if (existingReaderWindow && !existingReaderWindow.isDestroyed()) {
         if (existingReaderWindow.isMinimized()) {
           existingReaderWindow.restore();
+        }
+        // Re-opening the same book must also restore the maximized layout if
+        // the user previously restored the window manually.
+        if (shouldAutoMaximize && !existingReaderWindow.isMaximized()) {
+          existingReaderWindow.maximize();
         }
         existingReaderWindow.show();
         existingReaderWindow.focus();
@@ -1248,7 +1255,7 @@ const createMainWin = () => {
     if (readerWindow) {
       readerWindowList.push(readerWindow);
     }
-    if (isAutoFullscreen === "yes" || isAutoMaximize === "yes") {
+    if (isAutoFullscreen === "yes" || shouldAutoMaximize) {
       readerWindow = new BrowserWindow({
         ...options,
         ...getReaderWindowChromeOptions(isMergeWord),
@@ -1265,7 +1272,7 @@ const createMainWin = () => {
       readerWindow.loadURL(url);
       if (isAutoFullscreen === "yes") {
         readerWindow.setFullScreen(true);
-      } else if (isAutoMaximize === "yes") {
+      } else if (shouldAutoMaximize) {
         readerWindow.maximize();
       }
     } else {

@@ -41,7 +41,8 @@ const ReadingSetting = () => {
       ConfigService.getReaderConfig("isPreventTrigger") === "yes",
     isAutoFullscreen:
       ConfigService.getReaderConfig("isAutoFullscreen") === "yes",
-    isAutoMaximize: ConfigService.getReaderConfig("isAutoMaximize") === "yes",
+    // Maximize new reader windows by default; only an explicit "no" disables it.
+    isAutoMaximize: ConfigService.getReaderConfig("isAutoMaximize") !== "no",
     isOpenBook: ConfigService.getReaderConfig("isOpenBook") === "yes",
     isDisablePopup: ConfigService.getReaderConfig("isDisablePopup") === "yes",
     isManualScroll: ConfigService.getReaderConfig("isManualScroll") === "yes",

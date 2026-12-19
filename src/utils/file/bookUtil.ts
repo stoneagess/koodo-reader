@@ -362,14 +362,24 @@ class BookUtil {
         });
       } else {
         const ipcRenderer = window.electronAPI;
+        const isMergeWord = ConfigService.getReaderConfig("isMergeWord");
+        // Open book windows maximized by default so novels never open in a
+        // restored/small window and need a manual maximize click. Users can
+        // still opt out with the "Auto open book in maximized screen" switch
+        // (isAutoMaximize=no); merge-with-Word mode keeps its embedded size.
+        const autoMaximizeSetting =
+          ConfigService.getReaderConfig("isAutoMaximize");
         ipcRenderer.invoke("open-book", {
           url: `${window.location.href.split("#")[0]}#/${ref}/${
             book.key
           }?title=${book.name}&file=${book.key}`,
           bookKey: book.key,
-          isMergeWord: ConfigService.getReaderConfig("isMergeWord"),
+          isMergeWord,
           isAutoFullscreen: ConfigService.getReaderConfig("isAutoFullscreen"),
-          isAutoMaximize: ConfigService.getReaderConfig("isAutoMaximize"),
+          isAutoMaximize:
+            isMergeWord === "yes" || autoMaximizeSetting === "no"
+              ? "no"
+              : "yes",
           isPreventSleep: ConfigService.getReaderConfig("isPreventSleep"),
           isAlwaysOnTop: ConfigService.getReaderConfig("isAlwaysOnTop"),
         });
